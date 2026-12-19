@@ -6,13 +6,47 @@ A desktop chat app for communities, with a Rust backend, a Tauri client and opt-
 
 ## Run it
 
-You need:
+### 1. Install the tools
 
-- [Rust](https://rustup.rs). The right version installs itself on first use.
-- [Node.js 24](https://nodejs.org) and [pnpm 12](https://pnpm.io/installation)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- [just](https://just.systems)
-- The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system. On Windows, that is Visual Studio's "Desktop development with C++" workload.
+| Tool                                                                                   | What it is for                                                                 |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| [Git](https://git-scm.com)                                                             | Getting the code                                                               |
+| [Rust](https://rustup.rs)                                                              | The backend and the app's native side. The right version installs on first use |
+| C++ build tools                                                                        | Rust needs them to build on Windows                                            |
+| [Node.js 24](https://nodejs.org) or newer, and [pnpm 12](https://pnpm.io/installation) | The app's interface                                                            |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/)                      | Runs Postgres, Redis and Floci, so you do not install them yourself            |
+| [just](https://just.systems)                                                           | Runs the project's commands                                                    |
+
+First check what you already have. A line that gives an error is a tool you still need:
+
+```sh
+git --version
+rustup --version
+node --version     # 24 or newer
+pnpm --version     # 12
+docker --version
+just --version
+```
+
+On Windows, paste only the lines you need into PowerShell:
+
+```powershell
+winget install --no-upgrade -e --id Git.Git
+winget install --no-upgrade -e --id Rustlang.Rustup
+winget install --no-upgrade -e --id OpenJS.NodeJS.24
+winget install --no-upgrade -e --id pnpm.pnpm
+winget install --no-upgrade -e --id Docker.DockerDesktop
+winget install --no-upgrade -e --id Casey.Just
+winget install --no-upgrade -e --id Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+`--no-upgrade` leaves a tool alone if winget finds it already installed. The last line is the C++ build tools, a download of several GB. If you already have Visual Studio, skip it: open Visual Studio Installer, choose **Modify** and tick **Desktop development with C++**.
+
+Then restart the computer if an installer asks, open Docker Desktop once and wait until it says it is running, and open a new terminal.
+
+On macOS or Linux, use the links above and follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) in place of the C++ build tools.
+
+### 2. Start Murmur
 
 ```sh
 git clone https://github.com/VoidLabs-org/Murmur.git
