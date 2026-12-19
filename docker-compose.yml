@@ -1,0 +1,47 @@
+# Local development services. Ports are open to this machine only.
+name: murmur
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg18
+    environment:
+      POSTGRES_USER: murmur
+      POSTGRES_PASSWORD: murmur
+      POSTGRES_DB: murmur
+    ports:
+      # 5433, so it does not clash with a Postgres already installed on the host.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: the temporary server that runs first-time setup only listens on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "murmur"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8.12.2
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # S3 API for local development and CI. The demo uses a real S3-compatible service.
+  floci:
+    image: floci/floci:2.7.0
+    environment:
+      FLOCI_STORAGE_MODE: hybrid
+      FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+      FLOCI_SERVICES_UI_ENABLED: "false"
+    ports:
+      - "127.0.0.1:4566:4566"
+    volumes:
+      - floci:/app/data
+
+volumes:
+  postgres:
+  floci:
