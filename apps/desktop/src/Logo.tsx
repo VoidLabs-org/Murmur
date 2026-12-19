@@ -3,15 +3,15 @@ export function Logo() {
     <svg
       width="28"
       height="28"
-      viewBox="0 0 24 24"
+      viewBox="0 0 48 48"
       fill="currentColor"
       aria-hidden="true"
       className="text-accent"
     >
-      <rect x="2.5" y="9.5" width="3" height="5" rx="1.5" />
-      <rect x="7.5" y="5" width="3" height="14" rx="1.5" />
-      <rect x="12.5" y="7.5" width="3" height="9" rx="1.5" />
-      <rect x="17.5" y="10" width="3" height="4" rx="1.5" />
+      <rect x="5" y="19" width="6" height="10" rx="3" />
+      <rect x="15" y="8" width="6" height="32" rx="3" />
+      <rect x="25" y="14" width="6" height="20" rx="3" />
+      <rect x="35" y="20" width="6" height="8" rx="3" />
     </svg>
   );
 }

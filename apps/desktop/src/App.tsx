@@ -18,9 +18,9 @@ export function App() {
   return (
     <main className="grid h-screen place-items-center">
       <section className="rounded-panel border-border bg-surface flex w-80 flex-col gap-4 border p-6">
-        <header className="flex items-center gap-3">
+        <header className="flex items-center gap-2">
           <Logo />
-          <h1 className="text-title font-bold">Murmur</h1>
+          <h1 className="text-title font-bold tracking-tight">Murmur</h1>
         </header>
         <ApiStatus />
         <button

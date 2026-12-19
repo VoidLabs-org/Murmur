@@ -21,6 +21,14 @@ The final direction is **G, Obsidian and Electric Blue**: [open the design](http
 | `s15-components`   | Components                         |
 | `s16-tokens`       | Tokens                             |
 
+## Logo
+
+The logo is **Bars**. `Logo-variations` shows its lockups, colours and app icons; `Logo-directions` holds the options we did not pick. Where a screen board draws the bars slightly shorter, follow `Logo-variations`.
+
+- Keep one bar width of clear space around the mark.
+- The mark is at least 16px, and the mark with the name at least 80px wide.
+- The app icon is the obsidian version. After changing [`icon.svg`](../apps/desktop/public/icon.svg), run `pnpm tauri icon public/icon.svg` in `apps/desktop` and keep only the files listed in `tauri.conf.json`.
+
 ## Tokens
 
 The values live in [`tokens.css`](../apps/desktop/src/styles/tokens.css), copied from `s16-tokens`. [`index.css`](../apps/desktop/src/styles/index.css) turns them into Tailwind utilities and removes Tailwind's own palette, so a colour outside the design does not compile to anything.
