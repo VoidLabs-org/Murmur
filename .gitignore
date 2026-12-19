@@ -1,0 +1,9 @@
+/target
+node_modules
+dist
+*.local
+.env
+apps/desktop/src-tauri/gen
+
+.DS_Store
+.claude/settings.local.json
