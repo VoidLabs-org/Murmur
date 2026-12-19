@@ -15,7 +15,7 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:8080 ws://127.0.0.1:8081",
+        "connect-src": "'self' http://127.0.0.1:8080",
         "img-src": "'self' data:",
         "object-src": "'none'",
         "base-uri": "'none'",

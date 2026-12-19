@@ -24,7 +24,7 @@ just dev     # run the API, the gateway and the desktop app
 
 The first `just dev` compiles everything, so it takes several minutes. A window opens and reports that the API is running.
 
-To change addresses or log levels, copy `.env.example` to `.env`.
+To change addresses or log levels, copy `.env.example` to `.env`. If you move the API, change `API_ADDR` and `VITE_API_URL` together. A release build also needs the new address in `connect-src` in `tauri.conf.json`, and fails with a reminder if it is missing.
 
 ## Commands
 

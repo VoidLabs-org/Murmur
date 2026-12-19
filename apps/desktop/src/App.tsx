@@ -36,7 +36,13 @@ export function App() {
 }
 
 function ApiStatus() {
-  const health = useQuery({ queryKey: ["health"], queryFn: fetchHealth, refetchInterval: 5000 });
+  const health = useQuery({
+    queryKey: ["health"],
+    queryFn: fetchHealth,
+    refetchInterval: 5000,
+    // The API can run on this machine, so it may be reachable without a network.
+    networkMode: "always",
+  });
 
   if (health.isPending) return <p className="text-muted">Checking the API…</p>;
   if (health.isError) return <p className="text-danger">API is not reachable</p>;

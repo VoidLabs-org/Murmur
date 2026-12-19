@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -11,6 +11,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
 });
 
@@ -28,6 +29,13 @@ test("shows the API version when the API answers", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body)));
   renderApp();
   expect(await screen.findByText(/version 1\.2\.3/)).toBeTruthy();
+});
+
+test("checks the API even when the computer is offline", async () => {
+  onlineManager.setOnline(false);
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("refused")));
+  renderApp();
+  expect(await screen.findByText("API is not reachable")).toBeTruthy();
 });
 
 test("says so when the API is down", async () => {
