@@ -74,6 +74,10 @@ To change addresses or log levels, copy `.env.example` to `.env`. If you move th
 | `just fmt`              | Format everything                                                                                                |
 | `just check`            | Run what CI runs, except the Windows app build. Needs [cargo-deny](https://embarkstudios.github.io/cargo-deny/). |
 
+## Formatting
+
+In VS Code, install the extensions it recommends for this folder. Files are then formatted when you save, with the project's settings instead of your own. In any other editor, run `just fmt` before you push. CI fails on code that is not formatted.
+
 ## Claude Code
 
 `.claude/settings.json` turns on three plugins for this repo: Matt Pocock's skills, and code intelligence for Rust and TypeScript. Claude Code offers to install them when you trust the folder. The TypeScript one also needs `npm install -g typescript-language-server typescript@6`.
