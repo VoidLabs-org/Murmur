@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window calls no native commands yet. Add each permission only when a feature needs it.",
+  "windows": ["main"],
+  "permissions": []
+}

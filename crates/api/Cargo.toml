@@ -1,0 +1,24 @@
+[package]
+name = "murmur-api"
+description = "REST service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+murmur-common.workspace = true
+murmur-protocol.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tower.workspace = true
