@@ -1,3 +1,4 @@
-# ts-rs writes the generated TypeScript here when the protocol tests run.
+# ts-rs writes here whenever the protocol tests run. `just gen-types` copies the result to
+# packages/protocol-ts, so a plain `cargo test` never touches the committed types.
 [env]
-TS_RS_EXPORT_DIR = { value = "packages/protocol-ts/src", relative = true }
+TS_RS_EXPORT_DIR = { value = "target/protocol-ts", relative = true }
