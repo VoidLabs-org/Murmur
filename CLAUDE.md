@@ -53,3 +53,17 @@ Skills come from the `mattpocock-skills` plugin.
 | Ending a session                       | `/handoff`, `/retro`           |
 
 Skip `/implement-spec`: it runs many agents at once. Every pull request needs green CI and one review.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
