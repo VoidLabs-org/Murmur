@@ -1,0 +1,50 @@
+/* Copied from design boards s16-tokens-dark and s16-tokens-light. See docs/design.md. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-rail: #07080a;
+  --bg-sidebar: #0c0e11;
+  --bg-chat: #111317;
+  --surface: #181b21;
+  --surface-hover: #1f232a;
+  --border: #272c35;
+  --text-primary: #f5f7fa;
+  --text-secondary: #c9d0da;
+  --text-muted: #8c96a6;
+  --accent: #7b96ff;
+  --accent-ink: #060a1f;
+  --accent-soft: rgba(123, 150, 255, 0.13);
+  --danger: #ff5c6c;
+  --danger-ink: #2a0710;
+  --danger-soft: rgba(255, 92, 108, 0.14);
+  --online: #4ade9a;
+  --idle: #f0c050;
+  --field: #0c0e11;
+  --scrim: rgba(3, 4, 6, 0.66);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --avatar-ink: #07080a;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-rail: #e4e7ee;
+  --bg-sidebar: #eef0f5;
+  --bg-chat: #f9fafc;
+  --surface: #ffffff;
+  --surface-hover: #e8ebf2;
+  --border: #d5dae4;
+  --text-primary: #12151c;
+  --text-secondary: #3a4252;
+  --text-muted: #5f6a7d;
+  --accent: #3550e0;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(53, 80, 224, 0.09);
+  --danger: #cf2f40;
+  --danger-ink: #ffffff;
+  --danger-soft: rgba(207, 47, 64, 0.09);
+  --online: #12915a;
+  --idle: #b97d00;
+  --field: #ffffff;
+  --scrim: rgba(18, 21, 28, 0.45);
+  --shadow-pop: 0 12px 32px rgba(18, 21, 28, 0.18);
+  --avatar-ink: #12151c;
+}

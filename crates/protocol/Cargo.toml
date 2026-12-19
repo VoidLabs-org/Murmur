@@ -1,0 +1,16 @@
+[package]
+name = "murmur-protocol"
+description = "Shared REST and WebSocket types; the source of truth for the TypeScript types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+ts-rs.workspace = true

@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "./tokens.css";
+
+/* Only the design's values exist as utilities, for example bg-rail, text-muted, rounded-panel. */
+@theme inline {
+  --color-*: initial;
+  --color-rail: var(--bg-rail);
+  --color-sidebar: var(--bg-sidebar);
+  --color-chat: var(--bg-chat);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-border: var(--border);
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-soft: var(--danger-soft);
+  --color-online: var(--online);
+  --color-idle: var(--idle);
+  --color-field: var(--field);
+  --color-scrim: var(--scrim);
+  --color-avatar-ink: var(--avatar-ink);
+
+  --radius-*: initial;
+  --radius-tag: 4px;
+  --radius-panel: 8px;
+  --radius-tile: 12px;
+  --radius-modal: 16px;
+
+  --shadow-pop: var(--shadow-pop);
+
+  --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --text-*: initial;
+  --text-label: 11px;
+  --text-label--line-height: 16px;
+  --text-small: 12.5px;
+  --text-small--line-height: 18px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-heading: 16px;
+  --text-heading--line-height: 24px;
+  --text-title: 24px;
+  --text-title--line-height: 32px;
+}
+
+@layer base {
+  body {
+    @apply bg-chat text-primary text-body font-sans;
+  }
+}

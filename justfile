@@ -1,0 +1,64 @@
+set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
+set dotenv-load
+
+# List the available commands
+default:
+    @just --list
+
+# Install JavaScript packages (run once after cloning)
+setup:
+    pnpm install --frozen-lockfile
+
+# Start Postgres, Redis and Floci
+up:
+    docker compose up -d --wait
+
+# Stop the local services; their data is kept
+down:
+    docker compose down
+
+# Run the API, gateway and desktop app together
+[parallel]
+dev: api gateway desktop
+
+api:
+    cargo run -p murmur-api
+
+gateway:
+    cargo run -p murmur-gateway
+
+worker:
+    cargo run -p murmur-worker
+
+desktop:
+    pnpm --filter @murmur/desktop tauri dev
+
+# Regenerate the TypeScript types from crates/protocol
+gen-types:
+    node scripts/gen-types.mjs
+
+# Format everything
+fmt:
+    cargo fmt --all
+    pnpm format
+
+# Run every linter and the type checker
+lint:
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    pnpm format:check
+    pnpm lint
+    pnpm typecheck
+
+# Run all tests
+test:
+    cargo test
+    pnpm test
+
+# Check dependency licences and security advisories (needs cargo-deny)
+deny:
+    cargo deny check
+
+# Everything CI checks, except the installer build
+check: lint test deny
+    node scripts/gen-types.mjs --check
