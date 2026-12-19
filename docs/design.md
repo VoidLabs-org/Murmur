@@ -37,4 +37,7 @@ Dark is the default theme. Both themes use the same token names.
 
 ## Differences from the design file
 
+- The register screen needs a **username** field, which `s02-register` does not draw. The display name field stays, and login is still by email.
+- The register screen has no "I agree to the Terms and the Privacy Policy" checkbox, because neither document exists.
+- The login screen leaves out the "Forgot password?" link until password reset exists.
 - Inter is bundled with the app. The design file loads it from Google Fonts, which the app's security policy blocks.

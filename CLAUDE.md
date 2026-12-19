@@ -7,6 +7,8 @@ Desktop chat for communities: Axum services, Postgres, Redis, and a Tauri 2 + Re
 - `docs/adr/`: past decisions. Say so when a change contradicts one.
 - `GLOSSARY.md`: use these terms in code, issues and docs.
 
+The plan decides behaviour, data and scope. The design decides how things look. A later ADR overrides both. If the plan and the design clash, ask, then record the answer in the doc that was wrong.
+
 ## Commands
 
 `just --list` shows all of them.
