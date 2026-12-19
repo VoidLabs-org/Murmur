@@ -1,6 +1,6 @@
 # Project plan
 
-The plan Murmur is built from. Where it differs from a later decision, [docs/adr](adr/) and [docs/design.md](design.md) win.
+The plan Murmur is built from. A later decision in [docs/adr](adr/) overrides it. For how things look, follow [docs/design.md](design.md).
 
 ## Overview
 
@@ -53,6 +53,7 @@ The backend is Rust on Axum and Tokio, the client is Tauri 2 with React and Type
 | ----------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | API and gateway   | Axum + Tokio                                                               | Mature async stack, good WebSocket support                                                                |
 | Database          | PostgreSQL via sqlx                                                        | Compile-time checked queries, pgvector for embeddings                                                     |
+| Migrations        | sqlx migrations (plain SQL files)                                          | Same tool as the queries; the API applies them at startup under a lock                                    |
 | Cache and pub/sub | Redis                                                                      | Presence, rate limits, fan-out between gateway instances                                                  |
 | Event bus         | Redis Streams                                                              | Feeds the AI workers without slowing chat; sits behind an EventBus trait so a broker can be swapped later |
 | Object storage    | S3 API: Floci locally and in CI, a real S3-compatible service for the demo | Attachments and avatars                                                                                   |
@@ -191,25 +192,25 @@ The client opens one WebSocket per session, authenticates once and then receives
 
 Postgres holds all durable data. Every entity uses a time-ordered ID (UUIDv7 or a snowflake), so IDs sort by creation time and cursor pagination needs no extra timestamp column.
 
-| Table                | Key columns                                                                   | Notes                                               |
-| -------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------- |
-| `users`              | id, username, email, password_hash, avatar_url, created_at                    | Unique index on lower(username) and email           |
-| `sessions`           | id, user_id, refresh_token_hash, expires_at, user_agent                       | Refresh tokens stored hashed, rotated on use        |
-| `servers`            | id, owner_id, name, icon_url, created_at                                      |                                                     |
-| `channels`           | id, server_id (null for DMs), type, name, topic, parent_id                    | Type: text, dm, thread                              |
-| `members`            | server_id, user_id, nickname, joined_at                                       | Primary key (server_id, user_id)                    |
-| `roles`              | id, server_id, name, permissions (bitfield), position                         |                                                     |
-| `member_roles`       | server_id, user_id, role_id                                                   |                                                     |
-| `channel_overrides`  | channel_id, role_or_user_id, allow, deny                                      | Per-channel permission overrides                    |
-| `messages`           | id, channel_id, author_id, content, reply_to_id, edited_at, deleted_at, nonce | Primary key (channel_id, id); no partitioning in v1 |
-| `attachments`        | id, message_id, object_key, content_type, size_bytes                          | File bytes live in object storage                   |
-| `reactions`          | message_id, user_id, emoji                                                    | Primary key covers all three                        |
-| `read_states`        | user_id, channel_id, last_read_message_id, mention_count                      |                                                     |
-| `invites`            | code, server_id, creator_id, expires_at, max_uses, uses                       |                                                     |
-| `bans`               | server_id, user_id, reason, created_at                                        |                                                     |
-| `message_embeddings` | message_id, channel_id, embedding (pgvector)                                  | Written by the AI worker, opt-in channels only      |
-| `moderation_flags`   | id, message_id, label, score, status, reviewed_by                             | Review queue for flagged messages                   |
-| `ai_settings`        | server_id, channel_id, features enabled                                       | Opt-in switches                                     |
+| Table                | Key columns                                                                   | Notes                                                                           |
+| -------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `users`              | id, username, display_name, email, password_hash, avatar_url, created_at      | Unique index on lower(username) and on lower(email); display_name is not unique |
+| `sessions`           | id, user_id, refresh_token_hash, expires_at, user_agent                       | Refresh tokens stored hashed, rotated on use                                    |
+| `servers`            | id, owner_id, name, icon_url, created_at                                      |                                                                                 |
+| `channels`           | id, server_id (null for DMs), type, name, topic, parent_id                    | Type: text, dm, thread                                                          |
+| `members`            | server_id, user_id, nickname, joined_at                                       | Primary key (server_id, user_id)                                                |
+| `roles`              | id, server_id, name, permissions (bitfield), position                         |                                                                                 |
+| `member_roles`       | server_id, user_id, role_id                                                   |                                                                                 |
+| `channel_overrides`  | channel_id, role_or_user_id, allow, deny                                      | Per-channel permission overrides                                                |
+| `messages`           | id, channel_id, author_id, content, reply_to_id, edited_at, deleted_at, nonce | Primary key (channel_id, id); no partitioning in v1                             |
+| `attachments`        | id, message_id, object_key, content_type, size_bytes                          | File bytes live in object storage                                               |
+| `reactions`          | message_id, user_id, emoji                                                    | Primary key covers all three                                                    |
+| `read_states`        | user_id, channel_id, last_read_message_id, mention_count                      |                                                                                 |
+| `invites`            | code, server_id, creator_id, expires_at, max_uses, uses                       |                                                                                 |
+| `bans`               | server_id, user_id, reason, created_at                                        |                                                                                 |
+| `message_embeddings` | message_id, channel_id, embedding (pgvector)                                  | Written by the AI worker, opt-in channels only                                  |
+| `moderation_flags`   | id, message_id, label, score, status, reviewed_by                             | Review queue for flagged messages                                               |
+| `ai_settings`        | server_id, channel_id, features enabled                                       | Opt-in switches                                                                 |
 
 **Indexes and partitioning**
 
@@ -359,6 +360,14 @@ murmur/
 - Business logic sits in library crates (`auth`, `db`, `ai`); the three binaries are thin wiring around them.
 - `sqlx` runs in offline mode in CI with the query metadata committed.
 
+**Migrations**
+
+- Plain SQL files in `migrations/`, managed with sqlx. Never edit a merged migration; add a new one.
+- The API applies pending migrations at startup. sqlx takes a Postgres lock, so two API instances cannot clash. The gateway and worker never migrate.
+- The backend owner approves every schema change, so migration numbers do not collide.
+- CI runs all migrations on an empty database before the tests.
+- `just up` starts Postgres, Redis and Floci, and `just dev` runs the services, so a new teammate needs no extra step. Moving migrations to a separate deploy step is a production concern, not a v1 one.
+
 **Tooling and quality gates**
 
 | Area              | Choice                                                                             |
@@ -366,7 +375,7 @@ murmur/
 | Rust checks       | `cargo fmt`, `cargo clippy -D warnings`, `cargo test`                              |
 | Integration tests | Real Postgres and Redis via containers, one test database per run                  |
 | UI                | pnpm workspace, ESLint, Prettier, Vitest for unit tests                            |
-| Local environment | `docker compose up` plus one `just` or `make` command per task                     |
+| Local environment | `docker compose up` plus one `just` command per task                               |
 | CI                | GitHub Actions: Rust checks, UI checks, type-generation check, build the Tauri app |
 | Decisions         | Short ADRs in `docs/adr/` for each choice in this plan that changes                |
 
@@ -401,20 +410,45 @@ The plan runs 12 weeks in six two-week phases, each ending with a check that som
 
 The chat core is usable by the end of week 6, so benchmarking in weeks 7 and 8 measures a real system, and AI features build on stable ingestion. Weeks 11 and 12 double as a buffer: unfinished must-haves from earlier phases land there before any polish or stretch work starts.
 
-| Phase              | Deliverables                                                                                                                                          | Exit check                                                                                            |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Foundation         | Auth, Postgres schema and migrations, REST skeleton, gateway that accepts connections, CI, `docker compose` environment                               | Register, log in and create a server over REST; a WebSocket connects and heartbeats                   |
-| Real-time chat     | Channels, live messages, presence and typing, Tauri client shell with login and message view                                                          | Two clients chat live; killing one connection and resuming loses no messages                          |
-| Community features | History pagination, roles and permissions, DMs, read state. Stretch: reactions, attachments                                                           | A 10,000-message channel scrolls smoothly; a user without permission is blocked on every route        |
-| Benchmarks         | Load-test crate, basic metrics, one round of tuning from the first results, `BENCHMARKS.md`                                                           | Published latency and connection numbers with hardware and commands                                   |
-| AI pipeline        | Event stream, Postgres full-text search, embedding worker, semantic search, catch-up summaries, opt-in settings, reconciliation job for missed events | Search finds the right message by meaning; a summary of a test channel is accurate and cites messages |
-| Buffer and polish  | Unfinished must-haves, UI polish, README, architecture write-up, demo video. Stretch: moderation queue, ask-the-channel assistant                     | A new developer can clone, run and try every feature from the README                                  |
+| Phase              | Deliverables                                                                                                                                                               | Exit check                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Foundation         | Auth, Postgres schema and migrations, REST skeleton, gateway that accepts connections, CI, `docker compose` environment                                                    | Register, log in and create a server over REST; a WebSocket connects and heartbeats                   |
+| Real-time chat     | Channels, live messages, presence and typing, server rename and delete, profile editing, closing open WebSockets on logout, Tauri client shell with login and message view | Two clients chat live; killing one connection and resuming loses no messages                          |
+| Community features | History pagination, roles and permissions, DMs, read state. Stretch: reactions, attachments                                                                                | A 10,000-message channel scrolls smoothly; a user without permission is blocked on every route        |
+| Benchmarks         | Load-test crate, basic metrics, one round of tuning from the first results, `BENCHMARKS.md`                                                                                | Published latency and connection numbers with hardware and commands                                   |
+| AI pipeline        | Event stream, Postgres full-text search, embedding worker, semantic search, catch-up summaries, opt-in settings, reconciliation job for missed events                      | Search finds the right message by meaning; a summary of a test channel is accurate and cites messages |
+| Buffer and polish  | Unfinished must-haves, UI polish, README, architecture write-up, demo video. Stretch: moderation queue, ask-the-channel assistant                                          | A new developer can clone, run and try every feature from the README                                  |
+
+## Team and working agreement
+
+Three people split the work by ownership and protect it with a fixed cut order.
+
+| Person                          | Owns                                                           | Later                            |
+| ------------------------------- | -------------------------------------------------------------- | -------------------------------- |
+| A: Backend core                 | Auth, database and migrations, REST API, roles and permissions | AI worker: search and summaries  |
+| B: Real-time and infrastructure | Gateway, Redis, presence, resume logic, Docker Compose, CI     | Load tests and benchmarks        |
+| C: Client                       | Tauri shell, React UI, design system, message list             | AI screens: search and summaries |
+
+**Working rules**
+
+- Contract first. The first ticket of a milestone defines its types in the `protocol` crate, and the client builds against the generated TypeScript types with test fixtures until the real API is ready, so client work can start a milestone early. Changes to `protocol` need a review from the other two.
+- Small tasks. Each task fits in one 3-hour session, branches live a few days at most, and every PR gets one review and green CI before merging.
+- One 30-minute sync a week: what merged, what is blocked, and a demo of everything running together.
+- Decisions that change the plan are written down as short notes in `docs/adr`.
+
+**Cut order when behind**
+
+1. Stretch items (reactions, attachments, moderation queue, assistant, outbox table, Slint client).
+2. Load-test and dashboard extras, then UI polish.
+
+Never cut: auth, real-time messaging with resume, permissions, search, summaries, and one published benchmark.
 
 ## Open questions and risks
 
 **Open questions**
 
 - Start date.
+- How does someone reset a forgotten password? The login board has a link for it, but nothing sends email yet. Until this is settled, the login screen leaves the link out.
 - Default AI provider: hosted API, local model, or both behind a config switch?
 - Where will the demo run: a single VPS, or only locally with Docker Compose?
 - Is the Tauri choice final after a one-weekend UI prototype, or does a Slint prototype run alongside it?
