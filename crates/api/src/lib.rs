@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method},
     routing::get,
 };
-use murmur_common::error::ApiError;
+use murmur_common::http::with_json_errors;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
@@ -20,9 +20,7 @@ pub fn router() -> Router {
     let cors = CorsLayer::new()
         .allow_origin(CLIENT_ORIGINS)
         .allow_methods([Method::GET]);
-    Router::new()
-        .route("/health", get(health))
-        .fallback(async || ApiError::not_found())
+    with_json_errors(Router::new().route("/health", get(health)))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
 }
@@ -82,6 +80,15 @@ mod tests {
                 "details": {}
             })
         );
+    }
+
+    #[tokio::test]
+    async fn wrong_method_uses_the_error_shape() {
+        let request = Request::post("/health").body(Body::empty()).unwrap();
+        let response = router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(response.headers()[header::ALLOW], "GET,HEAD");
+        assert_eq!(body(response).await["code"], "method_not_allowed");
     }
 
     #[tokio::test]

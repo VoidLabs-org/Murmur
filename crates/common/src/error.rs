@@ -33,6 +33,14 @@ impl ApiError {
             "This resource does not exist.",
         )
     }
+
+    pub fn method_not_allowed() -> Self {
+        Self::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method_not_allowed",
+            "This resource does not support that HTTP method.",
+        )
+    }
 }
 
 impl IntoResponse for ApiError {

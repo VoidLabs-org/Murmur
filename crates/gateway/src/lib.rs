@@ -1,15 +1,12 @@
 //! WebSocket gateway. Only the health check exists so far.
 
 use axum::{Json, Router, routing::get};
-use murmur_common::error::ApiError;
+use murmur_common::http::with_json_errors;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::trace::TraceLayer;
 
 pub fn router() -> Router {
-    Router::new()
-        .route("/health", get(health))
-        .fallback(async || ApiError::not_found())
-        .layer(TraceLayer::new_for_http())
+    with_json_errors(Router::new().route("/health", get(health))).layer(TraceLayer::new_for_http())
 }
 
 async fn health() -> Json<HealthResponse> {
