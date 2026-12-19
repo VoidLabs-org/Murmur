@@ -6,18 +6,9 @@ A desktop chat app for communities, with a Rust backend, a Tauri client and opt-
 
 ## Run it
 
-### 1. Install the tools
+### 1. Check what you have
 
-| Tool                                                                                   | What it is for                                                                 |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| [Git](https://git-scm.com)                                                             | Getting the code                                                               |
-| [Rust](https://rustup.rs)                                                              | The backend and the app's native side. The right version installs on first use |
-| C++ build tools                                                                        | Rust needs them to build on Windows                                            |
-| [Node.js 24](https://nodejs.org) or newer, and [pnpm 12](https://pnpm.io/installation) | The app's interface                                                            |
-| [Docker Desktop](https://www.docker.com/products/docker-desktop/)                      | Runs Postgres, Redis and Floci, so you do not install them yourself            |
-| [just](https://just.systems)                                                           | Runs the project's commands                                                    |
-
-First check what you already have. A line that gives an error is a tool you still need:
+Run these in a terminal. A line that gives an error is a tool you still need:
 
 ```sh
 git --version
@@ -27,6 +18,19 @@ pnpm --version     # 12
 docker --version
 just --version
 ```
+
+This does not check the C++ build tools, which Windows also needs. They are covered in the next step.
+
+### 2. Install what is missing
+
+| Tool                                                                                   | What it is for                                                                 |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| [Git](https://git-scm.com)                                                             | Getting the code                                                               |
+| [Rust](https://rustup.rs)                                                              | The backend and the app's native side. The right version installs on first use |
+| C++ build tools                                                                        | Rust needs them to build on Windows                                            |
+| [Node.js 24](https://nodejs.org) or newer, and [pnpm 12](https://pnpm.io/installation) | The app's interface                                                            |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/)                      | Runs Postgres, Redis and Floci, so you do not install them yourself            |
+| [just](https://just.systems)                                                           | Runs the project's commands                                                    |
 
 On Windows, paste only the lines you need into PowerShell:
 
@@ -46,7 +50,7 @@ Then restart the computer if an installer asks, open Docker Desktop once and wai
 
 On macOS or Linux, use the links above and follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) in place of the C++ build tools.
 
-### 2. Start Murmur
+### 3. Start Murmur
 
 ```sh
 git clone https://github.com/VoidLabs-org/Murmur.git
