@@ -1,13 +1,18 @@
 //! REST service.
 
+mod settings;
+
 use axum::{
     Json, Router,
     http::{HeaderValue, Method},
     routing::get,
 };
 use murmur_common::http::with_json_errors;
+use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
+
+pub use settings::{RateLimit, Settings};
 
 /// Origins the desktop webview uses: Windows, then macOS and Linux, then the Vite dev server.
 const CLIENT_ORIGINS: [HeaderValue; 3] = [
@@ -16,7 +21,15 @@ const CLIENT_ORIGINS: [HeaderValue; 3] = [
     HeaderValue::from_static("http://localhost:1420"),
 ];
 
-pub fn router() -> Router {
+/// Applies pending migrations, then returns the routes to serve.
+///
+/// No route uses the settings yet.
+pub async fn app(db: PgPool, _settings: Settings) -> anyhow::Result<Router> {
+    murmur_db::migrate(&db).await?;
+    Ok(router())
+}
+
+fn router() -> Router {
     let cors = CorsLayer::new()
         .allow_origin(CLIENT_ORIGINS)
         .allow_methods([Method::GET]);

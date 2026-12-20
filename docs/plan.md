@@ -351,6 +351,7 @@ murmur/
     worker/                  AI and background jobs (binary)
     ai/                      model client trait, hosted and local implementations
     loadtest/                bot swarm and benchmark scenarios
+    tests/                   network tests that run the real API and gateway
   apps/
     desktop/                 Tauri 2 app
       src-tauri/             Rust core: keychain, notifications, updater
