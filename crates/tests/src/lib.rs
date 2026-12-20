@@ -31,7 +31,9 @@ impl Setup {
     /// The default settings, with a Redis key prefix no other test uses.
     pub fn new(db: PgPool) -> Self {
         let redis = RedisSettings {
-            url: env::var("REDIS_URL").expect("REDIS_URL is set in .cargo/config.toml"),
+            url: env::var("REDIS_URL")
+                .expect("REDIS_URL is set in .cargo/config.toml")
+                .into(),
             key_prefix: format!("test:{}:", Uuid::new_v4()),
         };
         Self {

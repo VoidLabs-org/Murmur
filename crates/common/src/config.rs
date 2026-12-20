@@ -1,11 +1,13 @@
 use std::{env, net::SocketAddr};
 
 use anyhow::Context;
+use murmur_protocol::Secret;
 
 /// Where Redis is, and what every key starts with.
 #[derive(Debug, Clone)]
 pub struct RedisSettings {
-    pub url: String,
+    /// Can hold a password.
+    pub url: Secret,
     /// Keeps the keys of systems that share one Redis apart, such as tests running in parallel.
     pub key_prefix: String,
 }

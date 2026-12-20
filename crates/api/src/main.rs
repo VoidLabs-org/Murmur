@@ -9,7 +9,7 @@ async fn main() -> anyhow::Result<()> {
     telemetry::init();
     let addr = config::listen_addr("API_ADDR", "127.0.0.1:8080")?;
     let settings = Settings::new(RedisSettings {
-        url: config::required("REDIS_URL")?,
+        url: config::required("REDIS_URL")?.into(),
         key_prefix: "murmur:".to_owned(),
     });
     let db = murmur_db::connect(&config::required("DATABASE_URL")?).await?;
