@@ -1,10 +1,13 @@
+use std::time::Duration;
+
 use murmur_protocol::{
-    ChannelType, CreateServerRequest, ErrorCode, ErrorResponse, Secret, Server, ServerList,
-    ServerWithChannels,
+    ChannelType, CreateServerRequest, ErrorCode, ErrorResponse, PageQuery, Secret, Server,
+    ServerList, ServerWithChannels,
 };
 use murmur_tests::{Murmur, Setup, ada, assert_error, grace, register_ok};
 use reqwest::{Response, StatusCode};
 use sqlx::PgPool;
+use tokio::{task::JoinSet, time::timeout};
 
 async fn create(murmur: &Murmur, access_token: &Secret, name: &str) -> Response {
     murmur
@@ -25,14 +28,27 @@ async fn create_ok(murmur: &Murmur, access_token: &Secret, name: &str) -> Server
     response.json().await.expect("a server and its channels")
 }
 
-async fn list(murmur: &Murmur, access_token: &Secret) -> Vec<Server> {
-    let response = murmur
+/// Lists servers with this query string.
+async fn get_list(murmur: &Murmur, access_token: &Secret, query: &str) -> Response {
+    murmur
         .http
-        .get(format!("http://{}/v1/servers", murmur.api))
+        .get(format!("http://{}/v1/servers?{query}", murmur.api))
         .bearer_auth(access_token.expose())
         .send()
         .await
-        .expect("the API should answer");
+        .expect("the API should answer")
+}
+
+async fn list(murmur: &Murmur, access_token: &Secret) -> Vec<Server> {
+    list_page(murmur, access_token, PageQuery::default()).await
+}
+
+async fn list_page(murmur: &Murmur, access_token: &Secret, page: PageQuery) -> Vec<Server> {
+    let mut query = Vec::new();
+    query.extend(page.before.map(|id| format!("before={id}")));
+    query.extend(page.after.map(|id| format!("after={id}")));
+    query.extend(page.limit.map(|limit| format!("limit={limit}")));
+    let response = get_list(murmur, access_token, &query.join("&")).await;
     assert_eq!(response.status(), StatusCode::OK);
     let list: ServerList = response.json().await.expect("a list of servers");
     list.servers
@@ -143,4 +159,185 @@ async fn both_routes_need_a_valid_access_token(db: PgPool) {
             assert_error(response, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
         }
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn paging_in_either_direction_returns_every_server_once(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let token = &ada.access_token;
+    let mut all = Vec::new();
+    for name in ["a", "b", "c", "d", "e"] {
+        all.push(create_ok(&murmur, token, name).await.server);
+    }
+    let limit = Some(2);
+
+    let mut page = list_page(
+        &murmur,
+        token,
+        PageQuery {
+            limit,
+            ..Default::default()
+        },
+    )
+    .await;
+    let mut forwards = Vec::new();
+    while let Some(last) = page.last() {
+        assert!(page.len() <= 2);
+        let after = Some(last.id);
+        forwards.append(&mut page);
+        assert!(forwards.len() <= all.len(), "a server came back twice");
+        let query = PageQuery {
+            after,
+            limit,
+            ..Default::default()
+        };
+        page = list_page(&murmur, token, query).await;
+    }
+    assert_eq!(forwards, all);
+
+    // Backwards from the newest server. Each page is still oldest first.
+    let mut backwards = vec![all[4].clone()];
+    loop {
+        let query = PageQuery {
+            before: Some(backwards[0].id),
+            limit,
+            ..Default::default()
+        };
+        let page = list_page(&murmur, token, query).await;
+        if page.is_empty() {
+            break;
+        }
+        assert!(page.len() <= 2);
+        backwards.splice(0..0, page);
+        assert!(backwards.len() <= all.len(), "a server came back twice");
+    }
+    assert_eq!(backwards, all);
+
+    let between = PageQuery {
+        before: Some(all[4].id),
+        after: Some(all[0].id),
+        limit,
+    };
+    assert_eq!(list_page(&murmur, token, between).await, all[1..3]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_has_50_servers_unless_the_client_asks_for_up_to_100(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let mut all = Vec::new();
+    for _ in 0..51 {
+        let created = create_ok(&murmur, &ada.access_token, "Engines").await;
+        all.push(created.server);
+    }
+
+    assert_eq!(list(&murmur, &ada.access_token).await, all[..50]);
+    let largest = PageQuery {
+        limit: Some(100),
+        ..Default::default()
+    };
+    assert_eq!(list_page(&murmur, &ada.access_token, largest).await, all);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_invalid_cursor_or_limit_is_refused(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+
+    for (query, fields) in [
+        ("limit=0", vec!["limit"]),
+        ("limit=101", vec!["limit"]),
+        ("limit=-1", vec!["limit"]),
+        ("limit=ten", vec!["limit"]),
+        ("limit=", vec!["limit"]),
+        ("before=nonsense", vec!["before"]),
+        ("after=", vec!["after"]),
+        (
+            "before=1&after=2&limit=999",
+            vec!["after", "before", "limit"],
+        ),
+        ("limit=1&limit=2", vec![]),
+    ] {
+        let response = get_list(&murmur, &ada.access_token, query).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{query}"
+        );
+        let error: ErrorResponse = response.json().await.unwrap();
+        assert_eq!(error.code, ErrorCode::ValidationFailed);
+        assert_eq!(error.details.keys().collect::<Vec<_>>(), fields, "{query}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_user_at_the_server_limit_cannot_create_another(db: PgPool) {
+    let mut setup = Setup::new(db);
+    assert_eq!(setup.api.max_servers_per_user, 100);
+    setup.api.max_servers_per_user = 2;
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let grace = register_ok(&murmur, &grace()).await;
+    for name in ["Engines", "Poetry"] {
+        create_ok(&murmur, &ada.access_token, name).await;
+    }
+
+    let response = create(&murmur, &ada.access_token, "One too many").await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let error: ErrorResponse = response.json().await.unwrap();
+    assert_eq!(error.code, ErrorCode::ServerLimitReached);
+    assert_eq!(error.message, "You can be a member of at most 2 servers.");
+    assert_eq!(list(&murmur, &ada.access_token).await.len(), 2);
+
+    // The limit is per user.
+    create_ok(&murmur, &grace.access_token, "Compilers").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn simultaneous_requests_cannot_pass_the_server_limit(db: PgPool) {
+    let mut setup = Setup::new(db.clone());
+    setup.api.max_servers_per_user = 1;
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+
+    // Blocks writes but not reads, so the first request to lock the user cannot finish.
+    let mut blocker = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE members IN SHARE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+
+    let mut requests = JoinSet::new();
+    for _ in 0..3 {
+        let request = murmur
+            .http
+            .post(format!("http://{}/v1/servers", murmur.api))
+            .bearer_auth(ada.access_token.expose())
+            .json(&CreateServerRequest {
+                name: "Engines".to_owned(),
+            });
+        requests.spawn(request.send());
+    }
+
+    // The others are refused at once. Waiting would hold a database connection each.
+    for _ in 0..2 {
+        let refused = timeout(Duration::from_secs(10), requests.join_next())
+            .await
+            .expect("a request should not wait for another one");
+        let response = refused.unwrap().unwrap().unwrap();
+        assert_error(
+            response,
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimited,
+        )
+        .await;
+    }
+    blocker.rollback().await.unwrap();
+    let first = requests.join_next().await.unwrap().unwrap().unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    let retry = create(&murmur, &ada.access_token, "Engines").await;
+    assert_error(retry, StatusCode::CONFLICT, ErrorCode::ServerLimitReached).await;
+    assert_eq!(list(&murmur, &ada.access_token).await.len(), 1);
 }
