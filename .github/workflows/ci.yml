@@ -56,8 +56,30 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
+  changes:
+    name: Changed files
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.files.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # A pull request is checked out as a merge commit, so its first parent is the base branch.
+      # Any file not known to be harmless counts as a desktop change.
+      - id: files
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] ||
+            grep -qvE '^(crates/|migrations/|docs/|[^/]+\.md$|docker-compose\.yml$|deny\.toml$|justfile$)' <<< "$files"; then
+            echo desktop=true >> "$GITHUB_OUTPUT"
+          fi
+
+  # The slowest job, so pull requests that cannot affect the desktop app skip it.
   desktop:
     name: Desktop app (Windows)
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,6 +89,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Saving takes over half a minute. Pull requests still restore the cache from main.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @murmur/desktop tauri build --no-bundle
       - run: cargo clippy --release -p murmur-desktop -- -D warnings
