@@ -64,6 +64,8 @@ fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .route("/v1/auth/register", post(auth::register))
         .route("/v1/auth/login", post(auth::login))
+        .route("/v1/auth/refresh", post(auth::refresh))
+        .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/users/@me", get(users::me))
         .with_state(state);
     with_json_errors(routes)
