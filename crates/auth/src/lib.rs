@@ -12,7 +12,7 @@ use murmur_db::{
     sessions::{self, NewSession},
     users::{self, CreateUserError, Credentials},
 };
-use murmur_protocol::{AuthResponse, CurrentUser, LoginRequest, Secret};
+use murmur_protocol::{AuthResponse, CurrentUser, LoginRequest, RefreshResponse, Secret};
 use uuid::Uuid;
 
 pub use access_token::AccessClaims;
@@ -22,7 +22,7 @@ use new_account::{MAX_PASSWORD_LENGTH, is_email};
 use password::PasswordHasher;
 use refresh_token::RefreshToken;
 
-/// Creates accounts and sessions, and checks access tokens.
+/// Creates accounts, manages their sessions and checks access tokens.
 pub struct Auth {
     db: PgPool,
     passwords: PasswordHasher,
@@ -107,6 +107,46 @@ impl Auth {
             .start_session(&mut connection, user, user_agent)
             .await?;
         Ok(Some(response))
+    }
+
+    /// Replaces a refresh token and issues a new access token, or returns `None` if the refresh
+    /// token is malformed, unknown, expired or revoked.
+    ///
+    /// Using an old refresh token ends its session, because someone may have stolen it.
+    pub async fn refresh(&self, refresh_token: &Secret) -> anyhow::Result<Option<RefreshResponse>> {
+        let Some((session_id, old_hash)) = RefreshToken::parse(refresh_token) else {
+            return Ok(None);
+        };
+        let new = RefreshToken::generate(session_id)?;
+        let db = self.db.clone();
+        let lifetime = self.session_lifetime;
+        // A client that disconnects cancels its request. In a task of its own, this still finishes,
+        // so a reused token always ends its session.
+        let user_id = tokio::spawn(async move {
+            let user_id =
+                sessions::rotate(&db, session_id, &old_hash, &new.secret_hash, lifetime).await?;
+            if user_id.is_none() {
+                // If the session still exists, it has expired or the secret was wrong.
+                sessions::delete(&db, session_id).await?;
+            }
+            anyhow::Ok(user_id)
+        })
+        .await??;
+        let Some(user_id) = user_id else {
+            return Ok(None);
+        };
+        Ok(Some(RefreshResponse {
+            access_token: self.access_tokens.issue(AccessClaims {
+                user_id,
+                session_id,
+            })?,
+            refresh_token: new.token,
+        }))
+    }
+
+    /// Ends a session, so its refresh token stops working.
+    pub async fn logout(&self, session_id: Uuid) -> anyhow::Result<()> {
+        Ok(sessions::delete(&self.db, session_id).await?)
     }
 
     /// Saves a new session and issues its tokens.

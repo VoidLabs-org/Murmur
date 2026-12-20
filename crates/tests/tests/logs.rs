@@ -5,7 +5,9 @@ use std::{
     sync::Mutex,
 };
 
-use murmur_protocol::{AuthResponse, LoginRequest, RegisterRequest, Secret};
+use murmur_protocol::{
+    AuthResponse, LoginRequest, RefreshRequest, RefreshResponse, RegisterRequest, Secret,
+};
 use murmur_tests::Setup;
 use reqwest::StatusCode;
 use sqlx::PgPool;
@@ -70,10 +72,33 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
     let refused = login(wrong_password.into()).await.unwrap();
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
 
+    let refresh = |refresh_token: &Secret| {
+        murmur
+            .http
+            .post(format!("http://{}/v1/auth/refresh", murmur.api))
+            .json(&RefreshRequest {
+                refresh_token: refresh_token.clone(),
+            })
+            .send()
+    };
+    let refreshed = refresh(&logged_in.refresh_token).await.unwrap();
+    let refreshed: RefreshResponse = refreshed.json().await.unwrap();
+    let refused = refresh(&logged_in.refresh_token).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    let logout = murmur
+        .http
+        .post(format!("http://{}/v1/auth/logout", murmur.api))
+        .bearer_auth(refreshed.access_token.expose());
+    assert_eq!(
+        logout.send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+
     let logs = String::from_utf8(LOGS.lock().unwrap().clone()).unwrap();
     assert!(logs.contains("/v1/auth/register"), "nothing was captured");
     let (_, refresh_secret) = created.refresh_token.expose().split_once('.').unwrap();
     let (_, login_refresh_secret) = logged_in.refresh_token.expose().split_once('.').unwrap();
+    let (_, new_refresh_secret) = refreshed.refresh_token.expose().split_once('.').unwrap();
     for (name, secret) in [
         ("password", request.password.expose()),
         ("password hash", "$argon2id$"),
@@ -82,6 +107,8 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
         ("wrong password", wrong_password),
         ("access token of the login", logged_in.access_token.expose()),
         ("refresh token of the login", login_refresh_secret),
+        ("refreshed access token", refreshed.access_token.expose()),
+        ("refreshed refresh token", new_refresh_secret),
     ] {
         assert!(!logs.contains(secret), "the logs contain the {name}");
     }

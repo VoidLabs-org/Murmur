@@ -6,7 +6,9 @@ use axum::{
 use murmur_auth::{AccessClaims, NewAccount};
 use murmur_common::error::ApiError;
 use murmur_db::users::CreateUserError;
-use murmur_protocol::{AuthResponse, ErrorCode, LoginRequest, RegisterRequest};
+use murmur_protocol::{
+    AuthResponse, ErrorCode, LoginRequest, RefreshRequest, RefreshResponse, RegisterRequest,
+};
 
 use crate::{AppState, json::JsonBody};
 
@@ -63,6 +65,22 @@ pub async fn login(
             "The email or password is wrong.",
         )
     })
+}
+
+pub async fn refresh(
+    State(state): State<AppState>,
+    JsonBody(request): JsonBody<RefreshRequest>,
+) -> Result<Json<RefreshResponse>, ApiError> {
+    let response = state.auth.refresh(&request.refresh_token).await?;
+    response.map(Json).ok_or_else(ApiError::unauthorized)
+}
+
+pub async fn logout(
+    State(state): State<AppState>,
+    Authenticated(access): Authenticated,
+) -> Result<StatusCode, ApiError> {
+    state.auth.logout(access.session_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn user_agent(headers: &HeaderMap) -> Option<&str> {

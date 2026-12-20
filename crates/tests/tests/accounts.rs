@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use murmur_protocol::{
-    AuthResponse, CurrentUser, ErrorCode, ErrorResponse, LoginRequest, RegisterRequest,
+    AuthResponse, CurrentUser, ErrorCode, ErrorResponse, LoginRequest, RefreshRequest,
+    RefreshResponse, RegisterRequest, Secret,
 };
 use murmur_tests::{Murmur, Setup};
 use reqwest::{Response, StatusCode, header};
@@ -59,6 +60,39 @@ async fn login_ok(murmur: &Murmur, email: &str, password: &str) -> AuthResponse 
     let response = login(murmur, email, password).await;
     assert_eq!(response.status(), StatusCode::OK, "{email:?}");
     response.json().await.expect("the user and their tokens")
+}
+
+async fn refresh(murmur: &Murmur, refresh_token: &Secret) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/refresh", murmur.api))
+        .json(&RefreshRequest {
+            refresh_token: refresh_token.clone(),
+        })
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+async fn refresh_ok(murmur: &Murmur, refresh_token: &Secret) -> RefreshResponse {
+    let response = refresh(murmur, refresh_token).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.expect("new tokens")
+}
+
+async fn assert_refresh_refused(murmur: &Murmur, refresh_token: &Secret) {
+    let response = refresh(murmur, refresh_token).await;
+    assert_error(response, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
+}
+
+async fn logout(murmur: &Murmur, access_token: &Secret) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/logout", murmur.api))
+        .bearer_auth(access_token.expose())
+        .send()
+        .await
+        .expect("the API should answer")
 }
 
 async fn me(murmur: &Murmur, authorization: Option<&str>) -> Response {
@@ -440,4 +474,177 @@ async fn an_unknown_email_takes_as_long_as_a_wrong_password(db: PgPool) {
         unknown_email > wrong_password / 2,
         "{unknown_email:?} against {wrong_password:?}"
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn refreshing_replaces_both_tokens(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+
+    let first = refresh_ok(&murmur, &ada.refresh_token).await;
+    let second = refresh_ok(&murmur, &first.refresh_token).await;
+    assert_ne!(first.refresh_token, ada.refresh_token);
+    assert_ne!(second.refresh_token, first.refresh_token);
+
+    for tokens in [&first, &second] {
+        let token = tokens.access_token.expose();
+        let response = me(&murmur, Some(&format!("Bearer {token}"))).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let current: CurrentUser = response.json().await.unwrap();
+        assert_eq!(current, ada.user);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn reusing_a_refresh_token_ends_only_its_session(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let stolen = register_ok(&murmur, &ada()).await;
+    let other = login_ok(&murmur, "ada@example.com", "correct horse battery").await;
+    let newest = refresh_ok(&murmur, &stolen.refresh_token).await;
+
+    assert_refresh_refused(&murmur, &stolen.refresh_token).await;
+    assert_refresh_refused(&murmur, &newest.refresh_token).await;
+    refresh_ok(&murmur, &other.refresh_token).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn disconnecting_does_not_stop_a_reused_token_from_ending_its_session(db: PgPool) {
+    let murmur = Setup::new(db.clone()).start().await;
+    let stolen = register_ok(&murmur, &ada()).await;
+    let mut newest = refresh_ok(&murmur, &stolen.refresh_token).await;
+
+    // Lock the table so that the request is still running when its client gives up.
+    let mut lock = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE sessions IN EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let abandoned = murmur
+        .http
+        .post(format!("http://{}/v1/auth/refresh", murmur.api))
+        .json(&RefreshRequest {
+            refresh_token: stolen.refresh_token,
+        })
+        .timeout(Duration::from_millis(500))
+        .send()
+        .await;
+    assert!(abandoned.unwrap_err().is_timeout());
+    // Let the API notice the disconnect.
+    sleep(Duration::from_millis(200)).await;
+    lock.rollback().await.unwrap();
+
+    // The session ends in the background, so it may survive a few more refreshes.
+    for _ in 0..50 {
+        let response = refresh(&murmur, &newest.refresh_token).await;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            return;
+        }
+        newest = response.json().await.unwrap();
+        sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the session should have ended");
+}
+
+#[sqlx::test(migrations = false)]
+async fn simultaneous_refreshes_cannot_both_succeed(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    register_ok(&murmur, &ada()).await;
+
+    // Several rounds, because the requests do not always overlap.
+    for _ in 0..5 {
+        let session = login_ok(&murmur, "ada@example.com", "correct horse battery").await;
+        let token = &session.refresh_token;
+        let (first, second) = tokio::join!(refresh(&murmur, token), refresh(&murmur, token));
+        let (refreshed, refused) = if first.status() == StatusCode::OK {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        assert_eq!(refreshed.status(), StatusCode::OK);
+        assert_error(refused, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
+
+        // The refused request reused a token, so it ended the session.
+        let refreshed: RefreshResponse = refreshed.json().await.unwrap();
+        assert_refresh_refused(&murmur, &refreshed.refresh_token).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_session_expires_a_full_lifetime_after_its_last_refresh(db: PgPool) {
+    let mut setup = Setup::new(db);
+    setup.api.session_lifetime = Duration::from_secs(3);
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+
+    sleep(Duration::from_secs(2)).await;
+    let tokens = refresh_ok(&murmur, &ada.refresh_token).await;
+    // Longer than one lifetime after registering, but not after the refresh.
+    sleep(Duration::from_secs(2)).await;
+    let tokens = refresh_ok(&murmur, &tokens.refresh_token).await;
+    sleep(Duration::from_millis(3100)).await;
+    assert_refresh_refused(&murmur, &tokens.refresh_token).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn logging_out_ends_only_the_current_session(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let current = register_ok(&murmur, &ada()).await;
+    let other = login_ok(&murmur, "ada@example.com", "correct horse battery").await;
+
+    let response = logout(&murmur, &current.access_token).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_refresh_refused(&murmur, &current.refresh_token).await;
+    refresh_ok(&murmur, &other.refresh_token).await;
+
+    // The access token still works for a while, so a client can safely retry.
+    let response = logout(&murmur, &current.access_token).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrations = false)]
+async fn logging_out_needs_a_valid_access_token(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+
+    let response = logout(&murmur, &ada.refresh_token).await;
+    assert_error(response, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
+    refresh_ok(&murmur, &ada.refresh_token).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_refresh_does_not_say_what_was_wrong(db: PgPool) {
+    let mut setup = Setup::new(db.clone());
+    setup.api.session_lifetime = Duration::ZERO;
+    let expired = register_ok(&setup.start().await, &ada()).await;
+
+    let murmur = Setup::new(db).start().await;
+    let revoked = login_ok(&murmur, "ada@example.com", "correct horse battery").await;
+    logout(&murmur, &revoked.access_token).await;
+    let reused = login_ok(&murmur, "ada@example.com", "correct horse battery").await;
+    refresh_ok(&murmur, &reused.refresh_token).await;
+
+    let (session_id, secret) = reused.refresh_token.expose().split_once('.').unwrap();
+    let unknown = format!("00000000-0000-7000-8000-000000000000.{secret}");
+    let mut bodies = Vec::new();
+    for token in [
+        expired.refresh_token.expose(),
+        revoked.refresh_token.expose(),
+        reused.refresh_token.expose(),
+        &unknown,
+        "",
+        ".",
+        "nonsense",
+        session_id,
+        &format!("{session_id}."),
+        &format!("{session_id}.not base64"),
+        &format!("not-a-session.{secret}"),
+        reused.access_token.expose(),
+    ] {
+        let response = refresh(&murmur, &token.into()).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token:?}");
+        bodies.push(response.text().await.unwrap());
+    }
+    let error: ErrorResponse = serde_json::from_str(&bodies[0]).unwrap();
+    assert_eq!(error.code, ErrorCode::Unauthorized);
+    assert!(bodies.iter().all(|body| *body == bodies[0]), "{bodies:?}");
 }
