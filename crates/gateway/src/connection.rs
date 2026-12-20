@@ -19,6 +19,10 @@ use crate::Settings;
 const PROTOCOL_VERSION: &str = "1";
 const MAX_FRAME_BYTES: usize = 16 * 1024;
 
+/// Every open connection holds a buffer of this size. The library's default is 128 KiB, and most
+/// connections are idle. A larger frame is read in several steps.
+const READ_BUFFER_BYTES: usize = 4 * 1024;
+
 /// How long a client may take to receive the close code before the connection is dropped.
 const CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
@@ -48,6 +52,7 @@ pub async fn connect(
         )
     })?;
     Ok(upgrade
+        .read_buffer_size(READ_BUFFER_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
         // A message can be split over several WebSocket frames.
         .max_message_size(MAX_FRAME_BYTES)

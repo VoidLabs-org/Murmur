@@ -5,12 +5,15 @@ use std::{
     sync::Mutex,
 };
 
+use murmur_common::telemetry;
 use murmur_protocol::{
-    AuthResponse, LoginRequest, RefreshRequest, RefreshResponse, RegisterRequest, Secret,
+    AuthResponse, ClientOp, GatewayOp, LoginRequest, RefreshRequest, RefreshResponse,
+    RegisterRequest, Secret,
 };
-use murmur_tests::Setup;
+use murmur_tests::{GatewayClient, Setup};
 use reqwest::StatusCode;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 static LOGS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
@@ -28,11 +31,8 @@ impl Write for Capture {
 
 #[sqlx::test(migrations = false)]
 async fn tokens_and_passwords_are_never_logged(db: PgPool) {
-    tracing_subscriber::fmt()
-        .with_env_filter("trace")
-        .with_ansi(false)
-        .with_writer(|| Capture)
-        .init();
+    // The second directive is what someone debugging the gateway could set.
+    telemetry::init_with("trace,tungstenite::protocol=trace", true, || Capture);
     let murmur = Setup::new(db).start().await;
     let request = RegisterRequest {
         username: "ada".to_owned(),
@@ -94,6 +94,24 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
         StatusCode::NO_CONTENT
     );
 
+    let mut client = GatewayClient::connect(&murmur).await;
+    client.receive().await;
+    let token = &logged_in.access_token;
+    let identify = ClientOp::Identify {
+        token: token.clone(),
+    };
+    client.send(identify).await;
+    let resume = ClientOp::Resume {
+        token: token.clone(),
+        gateway_session_id: Uuid::nil(),
+        last_seq: 1,
+    };
+    client.send(resume).await;
+    // The answer shows that the gateway has read both frames.
+    assert_eq!(client.receive().await.op, GatewayOp::InvalidSession {});
+    // The WebSocket library writes the bytes of a frame in hex.
+    let token_in_hex: String = token.expose().bytes().map(|b| format!("{b:02x}")).collect();
+
     let logs = String::from_utf8(LOGS.lock().unwrap().clone()).unwrap();
     assert!(logs.contains("/v1/auth/register"), "nothing was captured");
     let (_, refresh_secret) = created.refresh_token.expose().split_once('.').unwrap();
@@ -106,6 +124,7 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
         ("refresh token", refresh_secret),
         ("wrong password", wrong_password),
         ("access token of the login", logged_in.access_token.expose()),
+        ("access token in hex", &token_in_hex),
         ("refresh token of the login", login_refresh_secret),
         ("refreshed access token", refreshed.access_token.expose()),
         ("refreshed refresh token", new_refresh_secret),
