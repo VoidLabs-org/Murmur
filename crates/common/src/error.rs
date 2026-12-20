@@ -5,7 +5,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use murmur_protocol::ErrorResponse;
+use murmur_protocol::{ErrorCode, ErrorResponse};
 
 /// An error a REST handler can return. It always serialises to [`ErrorResponse`].
 #[derive(Debug)]
@@ -15,11 +15,11 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    pub fn new(status: StatusCode, code: &str, message: &str) -> Self {
+    pub fn new(status: StatusCode, code: ErrorCode, message: &str) -> Self {
         Self {
             status,
             body: ErrorResponse {
-                code: code.to_owned(),
+                code,
                 message: message.to_owned(),
                 details: BTreeMap::new(),
             },
@@ -29,7 +29,7 @@ impl ApiError {
     pub fn not_found() -> Self {
         Self::new(
             StatusCode::NOT_FOUND,
-            "not_found",
+            ErrorCode::NotFound,
             "This resource does not exist.",
         )
     }
@@ -37,7 +37,7 @@ impl ApiError {
     pub fn method_not_allowed() -> Self {
         Self::new(
             StatusCode::METHOD_NOT_ALLOWED,
-            "method_not_allowed",
+            ErrorCode::MethodNotAllowed,
             "This resource does not support that HTTP method.",
         )
     }

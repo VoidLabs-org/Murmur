@@ -147,7 +147,7 @@ The REST API is versioned under `/v1`, speaks JSON and covers everything that is
 
 ## WebSocket protocol
 
-The client opens one WebSocket per session, authenticates once and then receives every live event for the servers it belongs to. Every frame is a JSON envelope: `{ "op": "<name>", "seq": 42, "d": { ... } }`, where `seq` is a per-session counter the client uses to resume.
+The client opens one WebSocket per session, authenticates once and then receives every live event for the servers it belongs to. Every frame is a JSON envelope: `{ "op": "<name>", "seq": 42, "d": { ... } }`, where `seq` is a per-session counter the client uses to resume. It counts the events of a gateway session, starting with `READY` at 1. It is null on every client frame and on `HELLO`, `INVALID_SESSION` and `HEARTBEAT_ACK`, which are never replayed.
 
 **Connection lifecycle**
 
@@ -180,6 +180,16 @@ The client opens one WebSocket per session, authenticates once and then receives
 | `MEMBER_JOIN`, `MEMBER_LEAVE`, `MEMBER_UPDATE`       | Membership or roles change                          |
 | `READ_STATE_UPDATE`                                  | The user’s read position changes on another device  |
 | `AI_RESULT`                                          | A requested summary or answer is ready (Phase 3)    |
+
+**Close codes**
+
+| Code | Name                | Sent when                                                                   | The client should                   |
+| ---- | ------------------- | --------------------------------------------------------------------------- | ----------------------------------- |
+| 4000 | `BadFrame`          | A frame is malformed or too large                                           | Not retry: this is a client bug     |
+| 4001 | `NotIdentified`     | The client did not identify in time, or sent another frame that needs it to | Reconnect and identify              |
+| 4002 | `BadToken`          | The access token is invalid or expired, or its session has ended            | Refresh its tokens, or log in again |
+| 4003 | `AlreadyIdentified` | The client identified twice                                                 | Not retry: this is a client bug     |
+| 4004 | `HeartbeatTimeout`  | No heartbeat arrived in time                                                | Reconnect                           |
 
 **Reliability rules**
 
