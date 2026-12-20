@@ -8,6 +8,14 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod gateway;
+mod rest;
+mod secret;
+
+pub use gateway::*;
+pub use rest::*;
+pub use secret::Secret;
+
 /// Reply of `GET /health` on every HTTP service.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
@@ -29,8 +37,29 @@ pub enum HealthStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct ErrorResponse {
-    /// Stable machine-readable code, for example `not_found`.
-    pub code: String,
+    pub code: ErrorCode,
     pub message: String,
+    /// For `validation_failed`, maps each invalid field to its message. Otherwise empty.
     pub details: BTreeMap<String, String>,
+}
+
+/// Says what went wrong in a REST request. Codes are stable: never rename or reuse one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "index.ts")]
+pub enum ErrorCode {
+    NotFound,
+    MethodNotAllowed,
+    /// The request is malformed or breaks an input rule.
+    ValidationFailed,
+    EmailTaken,
+    UsernameTaken,
+    /// Login failed. It never says whether the email or the password was wrong.
+    InvalidCredentials,
+    /// The access token or refresh token is missing, invalid, expired or revoked.
+    Unauthorized,
+    ServerLimitReached,
+    RateLimited,
+    /// Something failed on our side. The cause is only in the logs.
+    InternalError,
 }
