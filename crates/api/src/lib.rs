@@ -2,6 +2,7 @@
 
 mod auth;
 mod json;
+mod servers;
 mod settings;
 mod users;
 
@@ -67,6 +68,7 @@ fn router(state: AppState) -> Router {
         .route("/v1/auth/refresh", post(auth::refresh))
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/users/@me", get(users::me))
+        .route("/v1/servers", get(servers::list).post(servers::create))
         .with_state(state);
     with_json_errors(routes)
         .layer(cors)

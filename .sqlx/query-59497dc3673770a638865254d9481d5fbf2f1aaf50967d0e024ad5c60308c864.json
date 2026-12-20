@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO channels (id, server_id, type, name) VALUES ($1, $2, 'text', $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "59497dc3673770a638865254d9481d5fbf2f1aaf50967d0e024ad5c60308c864"
+}

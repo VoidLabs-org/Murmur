@@ -17,7 +17,8 @@ use std::{env, future::pending, time::Duration};
 use axum::Router;
 use murmur_common::{config::RedisSettings, http::serve_until};
 use murmur_db::PgPool;
-use murmur_protocol::Secret;
+use murmur_protocol::{AuthResponse, ErrorCode, ErrorResponse, RegisterRequest, Secret};
+use reqwest::{Response, StatusCode};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
@@ -75,4 +76,48 @@ async fn serve(router: Router) -> String {
     let addr = listener.local_addr().expect("the listener has an address");
     tokio::spawn(serve_until(listener, router, pending(), Duration::ZERO));
     addr.to_string()
+}
+
+/// A valid registration.
+pub fn ada() -> RegisterRequest {
+    RegisterRequest {
+        username: "Ada.L".to_owned(),
+        display_name: "Ada".to_owned(),
+        email: "Ada@example.com".to_owned(),
+        password: "correct horse battery".into(),
+    }
+}
+
+/// A valid registration that shares nothing unique with [`ada`].
+pub fn grace() -> RegisterRequest {
+    RegisterRequest {
+        username: "grace".to_owned(),
+        display_name: "Grace".to_owned(),
+        email: "grace@example.com".to_owned(),
+        password: "correct horse battery".into(),
+    }
+}
+
+pub async fn register(murmur: &Murmur, request: &RegisterRequest) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/register", murmur.api))
+        .json(request)
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+/// Registers an account that must be accepted.
+pub async fn register_ok(murmur: &Murmur, request: &RegisterRequest) -> AuthResponse {
+    let response = register(murmur, request).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.expect("an account and its tokens")
+}
+
+/// Checks that a reply is this error, in the shape every route shares.
+pub async fn assert_error(response: Response, status: StatusCode, code: ErrorCode) {
+    assert_eq!(response.status(), status);
+    let error: ErrorResponse = response.json().await.expect("the shared error shape");
+    assert_eq!(error.code, code);
 }
