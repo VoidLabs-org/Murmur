@@ -118,17 +118,21 @@ impl Auth {
             return Ok(None);
         };
         let new = RefreshToken::generate(session_id)?;
-        let user_id = sessions::rotate(
-            &self.db,
-            session_id,
-            &old_hash,
-            &new.secret_hash,
-            self.session_lifetime,
-        )
-        .await?;
+        let db = self.db.clone();
+        let lifetime = self.session_lifetime;
+        // A client that disconnects cancels its request. In a task of its own, this still finishes,
+        // so a reused token always ends its session.
+        let user_id = tokio::spawn(async move {
+            let user_id =
+                sessions::rotate(&db, session_id, &old_hash, &new.secret_hash, lifetime).await?;
+            if user_id.is_none() {
+                // If the session still exists, it has expired or the secret was wrong.
+                sessions::delete(&db, session_id).await?;
+            }
+            anyhow::Ok(user_id)
+        })
+        .await??;
         let Some(user_id) = user_id else {
-            // If the session still exists, it has expired or the secret was wrong.
-            sessions::delete(&self.db, session_id).await?;
             return Ok(None);
         };
         Ok(Some(RefreshResponse {

@@ -508,6 +508,44 @@ async fn reusing_a_refresh_token_ends_only_its_session(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn disconnecting_does_not_stop_a_reused_token_from_ending_its_session(db: PgPool) {
+    let murmur = Setup::new(db.clone()).start().await;
+    let stolen = register_ok(&murmur, &ada()).await;
+    let mut newest = refresh_ok(&murmur, &stolen.refresh_token).await;
+
+    // Lock the table so that the request is still running when its client gives up.
+    let mut lock = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE sessions IN EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let abandoned = murmur
+        .http
+        .post(format!("http://{}/v1/auth/refresh", murmur.api))
+        .json(&RefreshRequest {
+            refresh_token: stolen.refresh_token,
+        })
+        .timeout(Duration::from_millis(500))
+        .send()
+        .await;
+    assert!(abandoned.unwrap_err().is_timeout());
+    // Let the API notice the disconnect.
+    sleep(Duration::from_millis(200)).await;
+    lock.rollback().await.unwrap();
+
+    // The session ends in the background, so it may survive a few more refreshes.
+    for _ in 0..50 {
+        let response = refresh(&murmur, &newest.refresh_token).await;
+        if response.status() == StatusCode::UNAUTHORIZED {
+            return;
+        }
+        newest = response.json().await.unwrap();
+        sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the session should have ended");
+}
+
+#[sqlx::test(migrations = false)]
 async fn simultaneous_refreshes_cannot_both_succeed(db: PgPool) {
     let murmur = Setup::new(db).start().await;
     register_ok(&murmur, &ada()).await;
