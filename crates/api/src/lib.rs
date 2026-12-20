@@ -1,6 +1,7 @@
 //! REST service.
 
 mod auth;
+mod json;
 mod settings;
 mod users;
 

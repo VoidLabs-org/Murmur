@@ -186,3 +186,134 @@ async fn two_users_can_have_the_same_display_name(db: PgPool) {
     let grace = register_ok(&murmur, &request).await;
     assert_eq!(grace.user.display_name, "Ada");
 }
+
+#[sqlx::test(migrations = false)]
+async fn every_invalid_field_is_reported_at_once(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let request = RegisterRequest {
+        username: String::new(),
+        display_name: "  ".to_owned(),
+        email: "ada".to_owned(),
+        password: "short".into(),
+    };
+
+    let response = register(&murmur, &request).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let error: ErrorResponse = response.json().await.unwrap();
+    assert_eq!(error.code, ErrorCode::ValidationFailed);
+    let fields: Vec<_> = error.details.keys().collect();
+    assert_eq!(fields, ["display_name", "email", "password", "username"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_field_follows_its_limits(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let email = |length: usize| format!("{}@example.com", "a".repeat(length - 12));
+    let cases = [
+        ("username", "ab".to_owned(), false),
+        ("username", "abc".to_owned(), true),
+        ("username", "a".repeat(32), true),
+        ("username", "a".repeat(33), false),
+        ("username", "A_b.9".to_owned(), true),
+        ("username", "a-b-c".to_owned(), false),
+        ("username", " abc".to_owned(), false),
+        ("username", "a\0bc".to_owned(), false),
+        // The first letter is Cyrillic.
+        ("username", "\u{430}da".to_owned(), false),
+        ("display_name", "   ".to_owned(), false),
+        ("display_name", "A".to_owned(), true),
+        ("display_name", "\u{e9}".repeat(32), true),
+        ("display_name", "\u{e9}".repeat(33), false),
+        ("display_name", format!("  {}  ", "a".repeat(32)), true),
+        ("display_name", "a\0b".to_owned(), false),
+        ("email", email(254), true),
+        ("email", email(255), false),
+        ("email", "@example.com".to_owned(), false),
+        ("email", "ada@".to_owned(), false),
+        ("email", "a@b@example.com".to_owned(), false),
+        ("email", "a da@example.com".to_owned(), false),
+        ("email", "a\0da@example.com".to_owned(), false),
+        ("password", "a".repeat(9), false),
+        ("password", "a".repeat(10), true),
+        ("password", "\u{e9}".repeat(128), true),
+        ("password", "\u{e9}".repeat(129), false),
+        // Trimming it would make it too short.
+        ("password", format!(" {} ", "a".repeat(8)), true),
+        ("password", "a long passphrase with spaces".to_owned(), true),
+    ];
+
+    for (index, (field, value, valid)) in cases.into_iter().enumerate() {
+        let mut request = RegisterRequest {
+            username: format!("user{index}"),
+            email: format!("user{index}@example.com"),
+            ..ada()
+        };
+        match field {
+            "username" => request.username = value.clone(),
+            "display_name" => request.display_name = value.clone(),
+            "email" => request.email = value.clone(),
+            _ => request.password = value.as_str().into(),
+        }
+        let response = register(&murmur, &request).await;
+        if valid {
+            assert_eq!(response.status(), StatusCode::CREATED, "{field} {value:?}");
+        } else {
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{field} {value:?}"
+            );
+            let error: ErrorResponse = response.json().await.unwrap();
+            let fields: Vec<_> = error.details.keys().collect();
+            assert_eq!(fields, [field], "{value:?}");
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn display_name_and_email_are_trimmed(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let spaced = RegisterRequest {
+        display_name: " Ada ".to_owned(),
+        email: " Ada@example.com ".to_owned(),
+        ..ada()
+    };
+    let user = register_ok(&murmur, &spaced).await.user;
+    assert_eq!(user.display_name, "Ada");
+    assert_eq!(user.email, "Ada@example.com");
+
+    let same_email = RegisterRequest {
+        email: "  ada@example.com".to_owned(),
+        ..grace()
+    };
+    let response = register(&murmur, &same_email).await;
+    assert_error(response, StatusCode::CONFLICT, ErrorCode::EmailTaken).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_unreadable_body_uses_the_error_shape(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let json = "application/json";
+    let too_large = "a".repeat(3 * 1024 * 1024);
+
+    for (content_type, body, status) in [
+        (json, "{", StatusCode::BAD_REQUEST),
+        (
+            json,
+            r#"{"username":"ada"}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("text/plain", "{}", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (json, &too_large, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let response = murmur
+            .http
+            .post(format!("http://{}/v1/auth/register", murmur.api))
+            .header(header::CONTENT_TYPE, content_type)
+            .body(body.to_owned())
+            .send()
+            .await
+            .unwrap();
+        assert_error(response, status, ErrorCode::ValidationFailed).await;
+    }
+}

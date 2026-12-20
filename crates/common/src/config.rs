@@ -17,16 +17,25 @@ pub fn required(key: &str) -> anyhow::Result<String> {
     env::var(key).with_context(|| format!("{key} must be set, see .env.example"))
 }
 
+/// Part of the development value of `JWT_SECRET`, which anyone can read in the repo.
+const DEVELOPMENT_MARK: &str = "do-not-deploy";
+
 /// Reads `JWT_SECRET`, which signs access tokens. The API and gateway share it.
+///
+/// A release build refuses the development value, which cargo would otherwise supply silently.
 pub fn signing_secret() -> anyhow::Result<Secret> {
-    parse_signing_secret(required("JWT_SECRET")?)
+    parse_signing_secret(required("JWT_SECRET")?, !cfg!(debug_assertions))
 }
 
-fn parse_signing_secret(value: String) -> anyhow::Result<Secret> {
+fn parse_signing_secret(value: String, release: bool) -> anyhow::Result<Secret> {
     // HS256 needs a key at least as long as its 256-bit output.
     ensure!(
         value.len() >= 32,
         "JWT_SECRET must be at least 32 characters long"
+    );
+    ensure!(
+        !(release && value.contains(DEVELOPMENT_MARK)),
+        "JWT_SECRET is the development value, set a random one for a release build"
     );
     Ok(value.into())
 }
@@ -55,7 +64,18 @@ mod tests {
 
     #[test]
     fn a_short_signing_secret_is_refused() {
-        assert!(parse_signing_secret("x".repeat(31)).is_err());
-        assert!(parse_signing_secret("x".repeat(32)).is_ok());
+        assert!(parse_signing_secret("x".repeat(31), false).is_err());
+        assert!(parse_signing_secret("x".repeat(32), false).is_ok());
+    }
+
+    #[test]
+    fn a_release_build_refuses_the_development_secret() {
+        let example = include_str!("../../../.env.example");
+        let secret = example
+            .lines()
+            .find_map(|line| line.strip_prefix("JWT_SECRET="))
+            .unwrap();
+        assert!(parse_signing_secret(secret.to_owned(), false).is_ok());
+        assert!(parse_signing_secret(secret.to_owned(), true).is_err());
     }
 }

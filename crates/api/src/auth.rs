@@ -3,12 +3,12 @@ use axum::{
     extract::{FromRequestParts, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
 };
-use murmur_auth::AccessClaims;
+use murmur_auth::{AccessClaims, NewAccount};
 use murmur_common::error::ApiError;
 use murmur_db::users::CreateUserError;
 use murmur_protocol::{AuthResponse, ErrorCode, RegisterRequest};
 
-use crate::AppState;
+use crate::{AppState, json::JsonBody};
 
 /// Who sent the request. A route that takes this refuses requests without a valid access token.
 pub struct Authenticated(pub AccessClaims);
@@ -31,12 +31,13 @@ impl FromRequestParts<AppState> for Authenticated {
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(request): Json<RegisterRequest>,
+    JsonBody(request): JsonBody<RegisterRequest>,
 ) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
+    let account = NewAccount::parse(request).map_err(ApiError::validation_failed)?;
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok());
-    match state.auth.register(request, user_agent).await {
+    match state.auth.register(account, user_agent).await {
         Ok(response) => Ok((StatusCode::CREATED, Json(response))),
         Err(CreateUserError::EmailTaken) => Err(ApiError::new(
             StatusCode::CONFLICT,

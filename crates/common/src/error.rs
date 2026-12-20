@@ -42,6 +42,17 @@ impl ApiError {
         )
     }
 
+    /// `details` maps each invalid field to its message.
+    pub fn validation_failed(details: BTreeMap<String, String>) -> Self {
+        let mut error = Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorCode::ValidationFailed,
+            "Some fields are not valid.",
+        );
+        error.body.details = details;
+        error
+    }
+
     pub fn unauthorized() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,

@@ -11,7 +11,7 @@ SQLX_OFFLINE = "true"
 # the environment wins, and `just` also reads .env.
 DATABASE_URL = "postgres://murmur:murmur@127.0.0.1:5433/murmur"
 REDIS_URL = "redis://127.0.0.1:6379"
-# Signs access tokens. A development value only.
+# Signs access tokens. A development value, which release builds refuse.
 JWT_SECRET = "murmur-development-secret-do-not-deploy"
 # The JWT library's crypto needs the NASM assembler on Windows. This uses the copy built in advance.
 AWS_LC_SYS_PREBUILT_NASM = "1"

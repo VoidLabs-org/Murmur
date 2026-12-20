@@ -2061,6 +2061,7 @@ dependencies = [
  "murmur-common",
  "murmur-db",
  "murmur-protocol",
+ "serde",
  "serde_json",
  "tokio",
  "tower",

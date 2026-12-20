@@ -1,6 +1,7 @@
 //! Password hashing, tokens and sessions.
 
 mod access_token;
+mod new_account;
 mod password;
 mod refresh_token;
 
@@ -11,11 +12,12 @@ use murmur_db::{
     sessions::{self, NewSession},
     users::{self, CreateUserError},
 };
-use murmur_protocol::{AuthResponse, CurrentUser, RegisterRequest, Secret};
+use murmur_protocol::{AuthResponse, CurrentUser, Secret};
 use uuid::Uuid;
 
 pub use access_token::AccessClaims;
 use access_token::AccessTokens;
+pub use new_account::NewAccount;
 use password::PasswordHasher;
 use refresh_token::RefreshToken;
 
@@ -45,16 +47,16 @@ impl Auth {
     /// Creates a user and their first session.
     pub async fn register(
         &self,
-        request: RegisterRequest,
+        account: NewAccount,
         user_agent: Option<&str>,
     ) -> Result<AuthResponse, CreateUserError> {
         // Hashing is slow, so finish it before holding a database connection.
-        let password_hash = self.passwords.hash(request.password).await?;
+        let password_hash = self.passwords.hash(account.password).await?;
         let user = CurrentUser {
             id: Uuid::now_v7(),
-            username: request.username,
-            display_name: request.display_name,
-            email: request.email,
+            username: account.username,
+            display_name: account.display_name,
+            email: account.email,
         };
         let session_id = Uuid::now_v7();
         let refresh_token = RefreshToken::generate(session_id)?;
