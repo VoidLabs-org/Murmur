@@ -17,9 +17,10 @@ axum.workspace = true
 murmur-common.workspace = true
 murmur-db.workspace = true
 murmur-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tower.workspace = true

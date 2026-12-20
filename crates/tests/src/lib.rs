@@ -12,14 +12,24 @@
 //! }
 //! ```
 
-use std::{env, future::pending, time::Duration};
+use std::{env, time::Duration};
 
 use axum::Router;
+use futures_util::{SinkExt, StreamExt};
 use murmur_common::{config::RedisSettings, http::serve_until};
 use murmur_db::PgPool;
-use murmur_protocol::{AuthResponse, ErrorCode, ErrorResponse, RegisterRequest, Secret};
+use murmur_protocol::{
+    AuthResponse, ClientFrame, ClientOp, CloseCode, ErrorCode, ErrorResponse, GatewayFrame,
+    RegisterRequest, Secret,
+};
 use reqwest::{Response, StatusCode};
-use tokio::net::TcpListener;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    task::JoinHandle,
+    time::timeout,
+};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 use uuid::Uuid;
 
 /// What the services will start with. Change the settings before calling [`Setup::start`].
@@ -52,10 +62,14 @@ impl Setup {
             .await
             .expect("the API should start");
         let gateway = murmur_gateway::app(self.db, self.gateway);
+        let api = Service::start(api).await;
+        let gateway = Service::start(gateway).await;
         Murmur {
             http: reqwest::Client::new(),
-            api: serve(api).await,
-            gateway: serve(gateway).await,
+            api: api.addr.clone(),
+            gateway: gateway.addr.clone(),
+            _api_service: api,
+            gateway_service: gateway,
         }
     }
 }
@@ -67,15 +81,109 @@ pub struct Murmur {
     pub api: String,
     /// The gateway's address, as `127.0.0.1:port`.
     pub gateway: String,
+    _api_service: Service,
+    gateway_service: Service,
 }
 
-async fn serve(router: Router) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a free port should exist");
-    let addr = listener.local_addr().expect("the listener has an address");
-    tokio::spawn(serve_until(listener, router, pending(), Duration::ZERO));
-    addr.to_string()
+impl Murmur {
+    /// Asks the gateway to stop, and fails if open connections hold it up.
+    pub async fn stop_gateway(self) {
+        let Service { stop, stopped, .. } = self.gateway_service;
+        stop.send(()).expect("the gateway should be running");
+        timeout(PATIENCE, stopped)
+            .await
+            .expect("the gateway should stop")
+            .expect("the gateway should not panic");
+    }
+}
+
+/// How long a test waits for something that should happen at once.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+struct Service {
+    addr: String,
+    /// The service stops when this is used or dropped.
+    stop: oneshot::Sender<()>,
+    stopped: JoinHandle<()>,
+}
+
+impl Service {
+    async fn start(router: Router) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a free port should exist");
+        let addr = listener.local_addr().expect("the listener has an address");
+        let (stop, stop_requested) = oneshot::channel();
+        let shutdown = async {
+            let _ = stop_requested.await;
+        };
+        // Longer than a test waits, so that a service that only stops by force fails the test.
+        let drain_limit = PATIENCE * 2;
+        let stopped = tokio::spawn(async move {
+            serve_until(listener, router, shutdown, drain_limit)
+                .await
+                .expect("the service should not fail");
+        });
+        Self {
+            addr: addr.to_string(),
+            stop,
+            stopped,
+        }
+    }
+}
+
+/// A client's connection to the gateway.
+pub struct GatewayClient {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+}
+
+impl GatewayClient {
+    pub async fn connect(murmur: &Murmur) -> Self {
+        let (socket, _) = connect_async(format!("ws://{}/gateway?v=1", murmur.gateway))
+            .await
+            .expect("the gateway should accept the connection");
+        Self { socket }
+    }
+
+    pub async fn send(&mut self, op: ClientOp) {
+        let frame = serde_json::to_string(&ClientFrame { seq: None, op });
+        self.send_raw(Message::text(frame.expect("the frame serialises")))
+            .await;
+    }
+
+    /// Sends something that need not be a valid frame.
+    pub async fn send_raw(&mut self, message: Message) {
+        self.socket
+            .send(message)
+            .await
+            .expect("the connection should be open");
+    }
+
+    /// Waits for the next frame.
+    pub async fn receive(&mut self) -> GatewayFrame {
+        match self.next().await {
+            Message::Text(text) => serde_json::from_str(&text).expect("a gateway frame"),
+            other => panic!("expected a frame, got {other:?}"),
+        }
+    }
+
+    /// Checks that the gateway sends nothing more and closes the connection with this code.
+    pub async fn assert_closed(&mut self, code: CloseCode) {
+        match self.next().await {
+            Message::Close(Some(close)) => {
+                assert_eq!(u16::from(close.code), u16::from(code), "{}", close.reason);
+            }
+            other => panic!("expected the connection to close, got {other:?}"),
+        }
+    }
+
+    async fn next(&mut self) -> Message {
+        timeout(PATIENCE, self.socket.next())
+            .await
+            .expect("the gateway should send something")
+            .expect("the connection should be open")
+            .expect("the connection should not break")
+    }
 }
 
 /// A valid registration.
