@@ -7,7 +7,7 @@ use std::{
 
 use murmur_common::telemetry;
 use murmur_protocol::{
-    AuthResponse, ClientOp, GatewayOp, LoginRequest, RefreshRequest, RefreshResponse,
+    AuthResponse, ClientOp, CloseCode, GatewayOp, LoginRequest, RefreshRequest, RefreshResponse,
     RegisterRequest, Secret,
 };
 use murmur_tests::{GatewayClient, Setup};
@@ -97,18 +97,30 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
     let mut client = GatewayClient::connect(&murmur).await;
     client.receive().await;
     let token = &logged_in.access_token;
-    let identify = ClientOp::Identify {
-        token: token.clone(),
-    };
-    client.send(identify).await;
     let resume = ClientOp::Resume {
         token: token.clone(),
         gateway_session_id: Uuid::nil(),
         last_seq: 1,
     };
     client.send(resume).await;
-    // The answer shows that the gateway has read both frames.
     assert_eq!(client.receive().await.op, GatewayOp::InvalidSession {});
+    let identify = ClientOp::Identify {
+        token: token.clone(),
+    };
+    client.send(identify.clone()).await;
+    let ready = client.receive().await;
+    assert!(matches!(ready.op, GatewayOp::Ready { .. }), "{ready:?}");
+    client.send(identify).await;
+    client.assert_closed(CloseCode::AlreadyIdentified).await;
+    // A refused token takes a different path through the code.
+    let refused_token = format!("{}x", token.expose());
+    let mut client = GatewayClient::connect(&murmur).await;
+    client.receive().await;
+    let identify = ClientOp::Identify {
+        token: refused_token.as_str().into(),
+    };
+    client.send(identify).await;
+    client.assert_closed(CloseCode::BadToken).await;
     // The WebSocket library writes the bytes of a frame in hex.
     let token_in_hex: String = token.expose().bytes().map(|b| format!("{b:02x}")).collect();
 

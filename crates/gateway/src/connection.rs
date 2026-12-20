@@ -1,20 +1,23 @@
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
-    Error,
     extract::{
         Query, State, WebSocketUpgrade,
         rejection::QueryRejection,
-        ws::{CloseFrame, Message, WebSocket, rejection::WebSocketUpgradeRejection},
+        ws::{CloseFrame, Message, WebSocket, close_code, rejection::WebSocketUpgradeRejection},
     },
     response::Response,
 };
 use murmur_common::error::ApiError;
-use murmur_protocol::{ClientFrame, ClientOp, CloseCode, ErrorCode, GatewayFrame, GatewayOp};
+use murmur_db::users;
+use murmur_protocol::{
+    ClientFrame, ClientOp, CloseCode, CurrentUser, ErrorCode, GatewayFrame, GatewayOp, Secret,
+};
 use serde::Deserialize;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
+use uuid::Uuid;
 
-use crate::Settings;
+use crate::AppState;
 
 const PROTOCOL_VERSION: &str = "1";
 const MAX_FRAME_BYTES: usize = 16 * 1024;
@@ -33,7 +36,7 @@ pub struct ConnectQuery {
 
 /// Opens a WebSocket for a client that speaks a supported version of the protocol.
 pub async fn connect(
-    State(settings): State<Arc<Settings>>,
+    State(state): State<Arc<AppState>>,
     query: Result<Query<ConnectQuery>, QueryRejection>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
@@ -56,19 +59,26 @@ pub async fn connect(
         .max_frame_size(MAX_FRAME_BYTES)
         // A message can be split over several WebSocket frames.
         .max_message_size(MAX_FRAME_BYTES)
-        .on_upgrade(async move |socket| run(socket, &settings).await))
+        .on_upgrade(async move |socket| run(socket, &state).await))
 }
 
-async fn run(mut socket: WebSocket, settings: &Settings) {
-    let greeted = greet(&mut socket, settings.heartbeat_interval);
-    // One deadline for everything before identifying, so that no frame can extend it.
-    let end = timeout(settings.identify_timeout, greeted)
-        .await
-        .unwrap_or(End::Close(CloseCode::NotIdentified));
-    if let End::Close(code) = end {
-        // A client that does not read must not keep its connection open.
-        let _ = timeout(CLOSE_LIMIT, close(socket, code)).await;
-    }
+async fn run(mut socket: WebSocket, state: &AppState) {
+    let Err(end) = serve(&mut socket, state).await;
+    let (code, reason) = match end {
+        End::ClientLeft => return,
+        // The name, for a person reading the client's logs.
+        End::Close(code) => (code.into(), format!("{code:?}")),
+        End::Failed(error) => {
+            tracing::error!("connection failed: {error:#}");
+            (close_code::ERROR, "InternalError".to_owned())
+        }
+    };
+    let frame = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    // A client that does not read must not keep its connection open.
+    let _ = timeout(CLOSE_LIMIT, close(socket, frame)).await;
 }
 
 /// Why a connection ends.
@@ -76,34 +86,87 @@ enum End {
     /// The client closed it, or it broke.
     ClientLeft,
     Close(CloseCode),
+    /// Something failed on our side.
+    Failed(anyhow::Error),
 }
 
-/// Says hello, then answers the client until the connection has to end.
-async fn greet(socket: &mut WebSocket, heartbeat_interval: Duration) -> End {
+/// Takes the client through the whole protocol until the connection has to end.
+async fn serve(socket: &mut WebSocket, state: &AppState) -> Result<Infallible, End> {
+    let settings = &state.settings;
+    let identified = greet(socket, settings.heartbeat_interval);
+    // One deadline for everything before identifying, so that no frame can extend it.
+    let token = timeout(settings.identify_timeout, identified)
+        .await
+        .unwrap_or(Err(End::Close(CloseCode::NotIdentified)))?;
+    // Checked only here, so a token that expires later does not close the connection.
+    let user = authenticate(state, &token).await?;
+    drop(token);
+
+    let ready = GatewayOp::Ready {
+        gateway_session_id: Uuid::now_v7(),
+        user,
+        // Filled in by #16.
+        servers: Vec::new(),
+    };
+    let mut deadline = Instant::now() + settings.heartbeat_timeout;
+    before(deadline, send(socket, Some(1), ready)).await?;
+    loop {
+        before(deadline, answer_heartbeat(socket)).await?;
+        deadline = Instant::now() + settings.heartbeat_timeout;
+    }
+}
+
+/// Ends the connection if `step` is not done when the next heartbeat is due.
+///
+/// Sending counts too, so a client that does not read cannot keep its connection open.
+async fn before<T>(
+    deadline: Instant,
+    step: impl Future<Output = Result<T, End>>,
+) -> Result<T, End> {
+    timeout_at(deadline, step)
+        .await
+        .unwrap_or(Err(End::Close(CloseCode::HeartbeatTimeout)))
+}
+
+/// Says hello, then waits for the client to identify. Returns its access token, unchecked.
+async fn greet(socket: &mut WebSocket, heartbeat_interval: Duration) -> Result<Secret, End> {
     let hello = GatewayOp::Hello {
         heartbeat_interval_ms: heartbeat_interval
             .as_millis()
             .try_into()
             .unwrap_or(u32::MAX),
     };
-    if send(socket, hello).await.is_err() {
-        return End::ClientLeft;
-    }
+    send(socket, None, hello).await?;
     loop {
-        let op = match receive(socket).await {
-            Ok(op) => op,
-            Err(end) => return end,
-        };
-        match op {
-            // Not supported until #15, so the client still counts as not identified.
-            ClientOp::Identify { .. } => {}
+        match receive(socket).await? {
+            ClientOp::Identify { token } => return Ok(token),
             // No gateway session outlives its connection yet.
-            ClientOp::Resume { .. } => {
-                if send(socket, GatewayOp::InvalidSession {}).await.is_err() {
-                    return End::ClientLeft;
-                }
-            }
-            ClientOp::Heartbeat { .. } => return End::Close(CloseCode::NotIdentified),
+            ClientOp::Resume { .. } => send(socket, None, GatewayOp::InvalidSession {}).await?,
+            ClientOp::Heartbeat { .. } => return Err(End::Close(CloseCode::NotIdentified)),
+        }
+    }
+}
+
+/// Finds the user an access token belongs to.
+async fn authenticate(state: &AppState, token: &Secret) -> Result<CurrentUser, End> {
+    let access = state
+        .access_tokens
+        .check(token.expose())
+        .ok_or(End::Close(CloseCode::BadToken))?;
+    users::find_current(&state.db, access.user_id)
+        .await
+        .map_err(|error| End::Failed(error.into()))?
+        // A token can outlive its account.
+        .ok_or(End::Close(CloseCode::BadToken))
+}
+
+/// Waits for the next heartbeat and acknowledges it.
+async fn answer_heartbeat(socket: &mut WebSocket) -> Result<(), End> {
+    match receive(socket).await? {
+        ClientOp::Heartbeat { .. } => send(socket, None, GatewayOp::HeartbeatAck {}).await,
+        // Both start a gateway session, and this connection already has one.
+        ClientOp::Identify { .. } | ClientOp::Resume { .. } => {
+            Err(End::Close(CloseCode::AlreadyIdentified))
         }
     }
 }
@@ -128,21 +191,18 @@ async fn receive(socket: &mut WebSocket) -> Result<ClientOp, End> {
     }
 }
 
-/// Sends a frame that is not an event, so it has no number.
-async fn send(socket: &mut WebSocket, op: GatewayOp) -> Result<(), Error> {
-    let frame = serde_json::to_string(&GatewayFrame { seq: None, op }).map_err(Error::new)?;
-    socket.send(Message::text(frame)).await
+/// Sends a frame. Only an event of a gateway session has a `seq`.
+async fn send(socket: &mut WebSocket, seq: Option<u64>, op: GatewayOp) -> Result<(), End> {
+    let frame = serde_json::to_string(&GatewayFrame { seq, op })
+        .map_err(|error| End::Failed(error.into()))?;
+    let sent = socket.send(Message::text(frame)).await;
+    sent.map_err(|_| End::ClientLeft)
 }
 
 /// Sends the close code, then keeps the connection open until the client has answered.
 ///
 /// Dropping it while the client is still sending can make the client lose the code.
-async fn close(mut socket: WebSocket, code: CloseCode) {
-    let frame = CloseFrame {
-        code: code.into(),
-        // The name, for a person reading the client's logs.
-        reason: format!("{code:?}").into(),
-    };
+async fn close(mut socket: WebSocket, frame: CloseFrame) {
     if socket.send(Message::Close(Some(frame))).await.is_err() {
         return;
     }

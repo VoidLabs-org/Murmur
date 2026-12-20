@@ -15,8 +15,8 @@ use murmur_db::{
 use murmur_protocol::{AuthResponse, CurrentUser, LoginRequest, RefreshResponse, Secret};
 use uuid::Uuid;
 
-pub use access_token::AccessClaims;
-use access_token::AccessTokens;
+use access_token::AccessTokenIssuer;
+pub use access_token::{AccessClaims, AccessTokenChecker};
 pub use new_account::NewAccount;
 use new_account::{MAX_PASSWORD_LENGTH, is_email};
 use password::PasswordHasher;
@@ -26,7 +26,8 @@ use refresh_token::RefreshToken;
 pub struct Auth {
     db: PgPool,
     passwords: PasswordHasher,
-    access_tokens: AccessTokens,
+    token_issuer: AccessTokenIssuer,
+    token_checker: AccessTokenChecker,
     session_lifetime: Duration,
 }
 
@@ -40,7 +41,8 @@ impl Auth {
         Ok(Self {
             db,
             passwords: PasswordHasher::new()?,
-            access_tokens: AccessTokens::new(signing_secret, access_token_lifetime)?,
+            token_issuer: AccessTokenIssuer::new(signing_secret, access_token_lifetime)?,
+            token_checker: AccessTokenChecker::new(signing_secret)?,
             session_lifetime,
         })
     }
@@ -136,7 +138,7 @@ impl Auth {
             return Ok(None);
         };
         Ok(Some(RefreshResponse {
-            access_token: self.access_tokens.issue(AccessClaims {
+            access_token: self.token_issuer.issue(AccessClaims {
                 user_id,
                 session_id,
             })?,
@@ -158,7 +160,7 @@ impl Auth {
     ) -> anyhow::Result<AuthResponse> {
         let session_id = Uuid::now_v7();
         let refresh_token = RefreshToken::generate(session_id)?;
-        let access_token = self.access_tokens.issue(AccessClaims {
+        let access_token = self.token_issuer.issue(AccessClaims {
             user_id: user.id,
             session_id,
         })?;
@@ -180,10 +182,8 @@ impl Auth {
         })
     }
 
-    /// Returns who an access token belongs to, or `None` if it is invalid or expired.
-    ///
-    /// It does not look the session up, so a token outlives a logout until it expires.
+    /// Does the same as [`AccessTokenChecker::check`].
     pub fn check_access_token(&self, token: &str) -> Option<AccessClaims> {
-        self.access_tokens.check(token)
+        self.token_checker.check(token)
     }
 }

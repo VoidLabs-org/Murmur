@@ -188,8 +188,10 @@ The client opens one WebSocket per session, authenticates once and then receives
 | 4000 | `BadFrame`          | A frame is malformed or too large                                           | Not retry: this is a client bug     |
 | 4001 | `NotIdentified`     | The client did not identify in time, or sent another frame that needs it to | Reconnect and identify              |
 | 4002 | `BadToken`          | The access token is invalid or expired, or its session has ended            | Refresh its tokens, or log in again |
-| 4003 | `AlreadyIdentified` | The client identified twice                                                 | Not retry: this is a client bug     |
+| 4003 | `AlreadyIdentified` | The client identified twice, or tried to resume after identifying           | Not retry: this is a client bug     |
 | 4004 | `HeartbeatTimeout`  | No heartbeat arrived in time                                                | Reconnect                           |
+
+If something fails on the gateway's side, it closes with the standard code 1011 and the client should reconnect.
 
 **Reliability rules**
 

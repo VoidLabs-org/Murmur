@@ -24,24 +24,16 @@ struct Claims {
     exp: u64,
 }
 
-/// Issues and checks JWTs signed with HS256.
-pub struct AccessTokens {
-    encoding_key: EncodingKey,
-    decoding_key: DecodingKey,
-    validation: Validation,
+/// Issues JWTs signed with HS256.
+pub struct AccessTokenIssuer {
+    key: EncodingKey,
     lifetime: Duration,
 }
 
-impl AccessTokens {
+impl AccessTokenIssuer {
     pub fn new(signing_secret: &Secret, lifetime: Duration) -> anyhow::Result<Self> {
-        let secret = signing_secret.expose().as_bytes();
-        let mut validation = Validation::new(Algorithm::HS256);
-        // The default accepts a token for a minute after it expires.
-        validation.leeway = 0;
         Ok(Self {
-            encoding_key: EncodingKey::from_secret(secret)?,
-            decoding_key: DecodingKey::from_secret(secret)?,
-            validation,
+            key: EncodingKey::from_secret(signing_secret.expose().as_bytes())?,
             lifetime,
         })
     }
@@ -51,12 +43,33 @@ impl AccessTokens {
             access,
             exp: get_current_timestamp() + self.lifetime.as_secs(),
         };
-        let token = encode(&Header::new(Algorithm::HS256), &claims, &self.encoding_key)?;
+        let token = encode(&Header::new(Algorithm::HS256), &claims, &self.key)?;
         Ok(token.into())
     }
+}
 
+/// Checks access tokens. It needs only the signing secret, so the gateway can use it alone.
+pub struct AccessTokenChecker {
+    key: DecodingKey,
+    validation: Validation,
+}
+
+impl AccessTokenChecker {
+    pub fn new(signing_secret: &Secret) -> anyhow::Result<Self> {
+        let mut validation = Validation::new(Algorithm::HS256);
+        // The default accepts a token for a minute after it expires.
+        validation.leeway = 0;
+        Ok(Self {
+            key: DecodingKey::from_secret(signing_secret.expose().as_bytes())?,
+            validation,
+        })
+    }
+
+    /// Returns who an access token belongs to, or `None` if it is invalid or expired.
+    ///
+    /// It does not look the session up, so a token outlives a logout until it expires.
     pub fn check(&self, token: &str) -> Option<AccessClaims> {
-        let token = decode::<Claims>(token, &self.decoding_key, &self.validation).ok()?;
+        let token = decode::<Claims>(token, &self.key, &self.validation).ok()?;
         Some(token.claims.access)
     }
 }
