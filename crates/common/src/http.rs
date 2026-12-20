@@ -30,7 +30,8 @@ pub async fn serve(addr: SocketAddr, router: Router) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn serve_until(
+/// Serves `router` until `shutdown` resolves, then gives open requests `drain_limit` to finish.
+pub async fn serve_until(
     listener: TcpListener,
     router: Router,
     shutdown: impl Future<Output = ()> + Send + 'static,

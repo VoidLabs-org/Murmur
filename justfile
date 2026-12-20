@@ -50,7 +50,7 @@ lint:
     pnpm lint
     pnpm typecheck
 
-# Run all tests
+# Run all tests (needs `just up` first)
 test:
     cargo test
     pnpm test

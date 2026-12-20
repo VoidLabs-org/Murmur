@@ -1,11 +1,23 @@
 //! WebSocket gateway. Only the health check exists so far.
 
+mod settings;
+
 use axum::{Json, Router, routing::get};
 use murmur_common::http::with_json_errors;
+use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::trace::TraceLayer;
 
-pub fn router() -> Router {
+pub use settings::Settings;
+
+/// Returns the routes to serve. It never applies migrations: only the API does.
+///
+/// No route uses the database or the settings yet.
+pub fn app(_db: PgPool, _settings: Settings) -> Router {
+    router()
+}
+
+fn router() -> Router {
     with_json_errors(Router::new().route("/health", get(health))).layer(TraceLayer::new_for_http())
 }
 

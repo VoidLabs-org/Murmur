@@ -1,0 +1,26 @@
+[package]
+name = "murmur-tests"
+description = "Network tests that run the real API and gateway"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+murmur-api.workspace = true
+murmur-common.workspace = true
+murmur-db.workspace = true
+murmur-gateway.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+murmur-protocol.workspace = true
+sqlx.workspace = true

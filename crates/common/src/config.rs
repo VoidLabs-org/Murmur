@@ -1,6 +1,21 @@
 use std::{env, net::SocketAddr};
 
 use anyhow::Context;
+use murmur_protocol::Secret;
+
+/// Where Redis is, and what every key starts with.
+#[derive(Debug, Clone)]
+pub struct RedisSettings {
+    /// Can hold a password.
+    pub url: Secret,
+    /// Keeps the keys of systems that share one Redis apart, such as tests running in parallel.
+    pub key_prefix: String,
+}
+
+/// Reads a setting that has no default.
+pub fn required(key: &str) -> anyhow::Result<String> {
+    env::var(key).with_context(|| format!("{key} must be set, see .env.example"))
+}
 
 /// Reads a listen address such as `127.0.0.1:8080` from `key`, or uses `default` when unset.
 pub fn listen_addr(key: &str, default: &str) -> anyhow::Result<SocketAddr> {

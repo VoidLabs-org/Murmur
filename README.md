@@ -74,6 +74,10 @@ To change addresses or log levels, copy `.env.example` to `.env`. If you move th
 | `just fmt`              | Format everything                                                                                                |
 | `just check`            | Run what CI runs, except the Windows app build. Needs [cargo-deny](https://embarkstudios.github.io/cargo-deny/). |
 
+## Tests
+
+The Rust tests need Postgres and Redis, so run `just up` before `cargo test` or `just check`. Each network test gets its own empty database, so your local data is not touched.
+
 ## Formatting
 
 In VS Code, install the extensions it recommends for this folder. Files are then formatted when you save, with the project's settings instead of your own. In any other editor, run `just fmt` before you push. CI fails on code that is not formatted.
@@ -90,6 +94,8 @@ In VS Code, install the extensions it recommends for this folder. Files are then
 | `crates/protocol`                   | REST and WebSocket types, the source of truth for both sides |
 | `crates/common`, `db`, `auth`, `ai` | Shared libraries                                             |
 | `crates/loadtest`                   | Benchmark scenarios                                          |
+| `crates/tests`                      | Network tests that run the real API and gateway              |
+| `migrations`                        | SQL migrations, which the API applies when it starts         |
 | `apps/desktop`                      | The Tauri app                                                |
 | `packages/protocol-ts`              | TypeScript generated from `crates/protocol`. Do not edit it. |
 
