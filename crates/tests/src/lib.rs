@@ -19,8 +19,9 @@ use futures_util::{SinkExt, StreamExt};
 use murmur_common::{config::RedisSettings, http::serve_until};
 use murmur_db::PgPool;
 use murmur_protocol::{
-    AuthResponse, ClientFrame, ClientOp, ErrorCode, ErrorResponse, GatewayFrame, RegisterRequest,
-    Secret,
+    AuthResponse, ClientFrame, ClientOp, CreateServerRequest, ErrorCode, ErrorResponse,
+    GatewayFrame, LoginRequest, RefreshRequest, RefreshResponse, RegisterRequest, Secret,
+    ServerWithChannels,
 };
 use reqwest::{Response, StatusCode};
 use tokio::{
@@ -221,6 +222,81 @@ pub async fn register_ok(murmur: &Murmur, request: &RegisterRequest) -> AuthResp
     let response = register(murmur, request).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response.json().await.expect("an account and its tokens")
+}
+
+pub async fn login(murmur: &Murmur, email: &str, password: &str) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/login", murmur.api))
+        .json(&LoginRequest {
+            email: email.to_owned(),
+            password: password.into(),
+        })
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+pub async fn login_ok(murmur: &Murmur, email: &str, password: &str) -> AuthResponse {
+    let response = login(murmur, email, password).await;
+    assert_eq!(response.status(), StatusCode::OK, "{email:?}");
+    response.json().await.expect("the user and their tokens")
+}
+
+pub async fn refresh(murmur: &Murmur, refresh_token: &Secret) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/refresh", murmur.api))
+        .json(&RefreshRequest {
+            refresh_token: refresh_token.clone(),
+        })
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+pub async fn refresh_ok(murmur: &Murmur, refresh_token: &Secret) -> RefreshResponse {
+    let response = refresh(murmur, refresh_token).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.expect("new tokens")
+}
+
+pub async fn assert_refresh_refused(murmur: &Murmur, refresh_token: &Secret) {
+    let response = refresh(murmur, refresh_token).await;
+    assert_error(response, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
+}
+
+pub async fn logout(murmur: &Murmur, access_token: &Secret) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/logout", murmur.api))
+        .bearer_auth(access_token.expose())
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+pub async fn create_server(murmur: &Murmur, access_token: &Secret, name: &str) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/servers", murmur.api))
+        .bearer_auth(access_token.expose())
+        .json(&CreateServerRequest {
+            name: name.to_owned(),
+        })
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+pub async fn create_server_ok(
+    murmur: &Murmur,
+    access_token: &Secret,
+    name: &str,
+) -> ServerWithChannels {
+    let response = create_server(murmur, access_token, name).await;
+    assert_eq!(response.status(), StatusCode::CREATED, "{name:?}");
+    response.json().await.expect("a server and its channels")
 }
 
 /// Checks that a reply is this error, in the shape every route shares.

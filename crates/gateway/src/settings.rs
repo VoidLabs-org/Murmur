@@ -13,8 +13,9 @@ pub struct Settings {
     pub heartbeat_timeout: Duration,
     /// How long a new connection may take to identify before it is closed.
     pub identify_timeout: Duration,
-    /// How long looking up the user of an access token may take before the connection is closed.
-    pub authenticate_timeout: Duration,
+    /// How long checking an access token and collecting what `READY` holds may take before the
+    /// connection is closed.
+    pub ready_timeout: Duration,
 }
 
 impl Settings {
@@ -25,7 +26,7 @@ impl Settings {
             heartbeat_interval: Duration::from_secs(30),
             heartbeat_timeout: Duration::from_secs(60),
             identify_timeout: Duration::from_secs(10),
-            authenticate_timeout: Duration::from_secs(5),
+            ready_timeout: Duration::from_secs(5),
         }
     }
 }

@@ -10,9 +10,9 @@ use axum::{
     response::Response,
 };
 use murmur_common::error::ApiError;
-use murmur_db::users;
+use murmur_db::{servers, users};
 use murmur_protocol::{
-    ClientFrame, ClientOp, CloseCode, CurrentUser, ErrorCode, GatewayFrame, GatewayOp, Secret,
+    ClientFrame, ClientOp, CloseCode, ErrorCode, GatewayFrame, GatewayOp, Secret,
 };
 use serde::Deserialize;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -99,19 +99,13 @@ async fn serve(socket: &mut WebSocket, state: &AppState) -> Result<Infallible, E
     let token = timeout(settings.identify_timeout, identified)
         .await
         .unwrap_or(Err(End::Close(CloseCode::NotIdentified)))?;
-    // Checked only here, so a token that expires later does not close the connection.
+    // Checked only here, so a token that expires or a logout later does not close the connection.
     // The socket is not read meanwhile, so a stalled database must not hold the connection.
-    let user = timeout(settings.authenticate_timeout, authenticate(state, &token))
+    let ready = timeout(settings.ready_timeout, prepare_ready(state, &token))
         .await
-        .unwrap_or_else(|_| Err(End::Failed(anyhow!("looking up the user took too long"))))?;
+        .unwrap_or_else(|_| Err(End::Failed(anyhow!("preparing READY took too long"))))?;
     drop(token);
 
-    let ready = GatewayOp::Ready {
-        gateway_session_id: Uuid::now_v7(),
-        user,
-        // Filled in by #16.
-        servers: Vec::new(),
-    };
     let mut deadline = Instant::now() + settings.heartbeat_timeout;
     before(deadline, send(socket, Some(1), ready)).await?;
     loop {
@@ -151,17 +145,25 @@ async fn greet(socket: &mut WebSocket, heartbeat_interval: Duration) -> Result<S
     }
 }
 
-/// Finds the user an access token belongs to.
-async fn authenticate(state: &AppState, token: &Secret) -> Result<CurrentUser, End> {
+/// Checks an access token and its session, then collects what its user needs to start.
+async fn prepare_ready(state: &AppState, token: &Secret) -> Result<GatewayOp, End> {
     let access = state
         .access_tokens
         .check(token.expose())
         .ok_or(End::Close(CloseCode::BadToken))?;
-    users::find_current(&state.db, access.user_id)
+    let user = users::find_by_session(&state.db, access.user_id, access.session_id)
         .await
         .map_err(|error| End::Failed(error.into()))?
-        // A token can outlive its account.
-        .ok_or(End::Close(CloseCode::BadToken))
+        // A token can outlive its session and its account.
+        .ok_or(End::Close(CloseCode::BadToken))?;
+    let servers = servers::list_with_channels_for_member(&state.db, user.id)
+        .await
+        .map_err(|error| End::Failed(error.into()))?;
+    Ok(GatewayOp::Ready {
+        gateway_session_id: Uuid::now_v7(),
+        user,
+        servers,
+    })
 }
 
 /// Waits for the next heartbeat and acknowledges it.

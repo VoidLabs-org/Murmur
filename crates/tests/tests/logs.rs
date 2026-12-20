@@ -96,7 +96,8 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
 
     let mut client = GatewayClient::connect(&murmur).await;
     client.receive().await;
-    let token = &logged_in.access_token;
+    // The other session has ended, so its token would be refused.
+    let token = &created.access_token;
     let resume = ClientOp::Resume {
         token: token.clone(),
         gateway_session_id: Uuid::nil(),

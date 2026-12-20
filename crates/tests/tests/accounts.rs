@@ -1,65 +1,16 @@
 use std::time::{Duration, Instant};
 
 use murmur_protocol::{
-    AuthResponse, CurrentUser, ErrorCode, ErrorResponse, LoginRequest, RefreshRequest,
-    RefreshResponse, RegisterRequest, Secret,
+    AuthResponse, CurrentUser, ErrorCode, ErrorResponse, RefreshRequest, RefreshResponse,
+    RegisterRequest,
 };
-use murmur_tests::{Murmur, Setup, ada, assert_error, grace, register, register_ok};
+use murmur_tests::{
+    Murmur, Setup, ada, assert_error, assert_refresh_refused, grace, login, login_ok, logout,
+    refresh, refresh_ok, register, register_ok,
+};
 use reqwest::{Response, StatusCode, header};
 use sqlx::PgPool;
 use tokio::time::sleep;
-
-async fn login(murmur: &Murmur, email: &str, password: &str) -> Response {
-    murmur
-        .http
-        .post(format!("http://{}/v1/auth/login", murmur.api))
-        .json(&LoginRequest {
-            email: email.to_owned(),
-            password: password.into(),
-        })
-        .send()
-        .await
-        .expect("the API should answer")
-}
-
-async fn login_ok(murmur: &Murmur, email: &str, password: &str) -> AuthResponse {
-    let response = login(murmur, email, password).await;
-    assert_eq!(response.status(), StatusCode::OK, "{email:?}");
-    response.json().await.expect("the user and their tokens")
-}
-
-async fn refresh(murmur: &Murmur, refresh_token: &Secret) -> Response {
-    murmur
-        .http
-        .post(format!("http://{}/v1/auth/refresh", murmur.api))
-        .json(&RefreshRequest {
-            refresh_token: refresh_token.clone(),
-        })
-        .send()
-        .await
-        .expect("the API should answer")
-}
-
-async fn refresh_ok(murmur: &Murmur, refresh_token: &Secret) -> RefreshResponse {
-    let response = refresh(murmur, refresh_token).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    response.json().await.expect("new tokens")
-}
-
-async fn assert_refresh_refused(murmur: &Murmur, refresh_token: &Secret) {
-    let response = refresh(murmur, refresh_token).await;
-    assert_error(response, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
-}
-
-async fn logout(murmur: &Murmur, access_token: &Secret) -> Response {
-    murmur
-        .http
-        .post(format!("http://{}/v1/auth/logout", murmur.api))
-        .bearer_auth(access_token.expose())
-        .send()
-        .await
-        .expect("the API should answer")
-}
 
 async fn me(murmur: &Murmur, authorization: Option<&str>) -> Response {
     let mut request = murmur
