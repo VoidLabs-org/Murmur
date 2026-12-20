@@ -2,6 +2,7 @@
 
 mod auth;
 mod json;
+mod page;
 mod servers;
 mod settings;
 mod users;
@@ -33,6 +34,7 @@ const CLIENT_ORIGINS: [HeaderValue; 3] = [
 struct AppState {
     db: PgPool,
     auth: Arc<Auth>,
+    max_servers_per_user: u32,
 }
 
 impl AppState {
@@ -46,6 +48,7 @@ impl AppState {
         Ok(Self {
             db,
             auth: Arc::new(auth),
+            max_servers_per_user: settings.max_servers_per_user,
         })
     }
 }
