@@ -7,10 +7,7 @@ use murmur_protocol::{
 use murmur_tests::{Murmur, Setup, ada, assert_error, grace, register_ok};
 use reqwest::{Response, StatusCode};
 use sqlx::PgPool;
-use tokio::{
-    task::JoinSet,
-    time::{sleep, timeout},
-};
+use tokio::{task::JoinSet, time::timeout};
 
 async fn create(murmur: &Murmur, access_token: &Secret, name: &str) -> Response {
     murmur
@@ -304,7 +301,7 @@ async fn simultaneous_requests_cannot_pass_the_server_limit(db: PgPool) {
     let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
 
-    // Blocks writes but not reads, so every request is under way before any can finish.
+    // Blocks writes but not reads, so the first request to lock the user cannot finish.
     let mut blocker = db.begin().await.unwrap();
     sqlx::query("LOCK TABLE members IN SHARE MODE")
         .execute(&mut *blocker)
@@ -322,40 +319,25 @@ async fn simultaneous_requests_cannot_pass_the_server_limit(db: PgPool) {
             });
         requests.spawn(request.send());
     }
-    let all_waiting = async {
-        loop {
-            let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity
-                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            )
-            .fetch_one(&db)
-            .await
-            .unwrap();
-            if waiting == 3 {
-                break;
-            }
-            sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(Duration::from_secs(10), all_waiting)
-        .await
-        .expect("every request should wait for a lock");
-    blocker.rollback().await.unwrap();
 
-    let mut created = 0;
-    for response in requests.join_all().await {
-        let response = response.unwrap();
-        if response.status() == StatusCode::CREATED {
-            created += 1;
-        } else {
-            assert_error(
-                response,
-                StatusCode::CONFLICT,
-                ErrorCode::ServerLimitReached,
-            )
-            .await;
-        }
+    // The others are refused at once. Waiting would hold a database connection each.
+    for _ in 0..2 {
+        let refused = timeout(Duration::from_secs(10), requests.join_next())
+            .await
+            .expect("a request should not wait for another one");
+        let response = refused.unwrap().unwrap().unwrap();
+        assert_error(
+            response,
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimited,
+        )
+        .await;
     }
-    assert_eq!(created, 1);
+    blocker.rollback().await.unwrap();
+    let first = requests.join_next().await.unwrap().unwrap().unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    let retry = create(&murmur, &ada.access_token, "Engines").await;
+    assert_error(retry, StatusCode::CONFLICT, ErrorCode::ServerLimitReached).await;
     assert_eq!(list(&murmur, &ada.access_token).await.len(), 1);
 }

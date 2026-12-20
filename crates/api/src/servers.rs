@@ -19,6 +19,11 @@ pub async fn create(
             ErrorCode::ServerLimitReached,
             &format!("You can be a member of at most {max_servers} servers."),
         )),
+        Err(CreateServerError::Busy) => Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimited,
+            "Another of your requests is still being processed. Try again.",
+        )),
         Err(CreateServerError::Other(error)) => Err(error.into()),
     }
 }

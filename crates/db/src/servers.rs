@@ -6,6 +6,9 @@ use uuid::Uuid;
 
 use crate::page::Page;
 
+/// The Postgres error code when `NOWAIT` finds a row already locked.
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+
 /// The details of a new server, already checked against every input rule.
 pub struct NewServer {
     name: String,
@@ -35,6 +38,8 @@ impl NewServer {
 pub enum CreateServerError {
     /// The user is already a member of as many servers as allowed.
     LimitReached,
+    /// Another request is changing the same user's memberships. Trying again can work.
+    Busy,
     Other(sqlx::Error),
 }
 
@@ -51,6 +56,16 @@ pub async fn create(
     server: NewServer,
     max_servers: u32,
 ) -> Result<ServerWithChannels, CreateServerError> {
+    let mut transaction = db.begin().await?;
+    let memberships = lock_and_count_memberships(&mut transaction, owner_id)
+        .await?
+        .ok_or(CreateServerError::Busy)?;
+    if memberships >= i64::from(max_servers) {
+        return Err(CreateServerError::LimitReached);
+    }
+
+    // Make the IDs only once the lock is held. Otherwise a newer server could be saved first, and a
+    // client paging with `after` would miss this one.
     let server = Server {
         id: Uuid::now_v7(),
         owner_id,
@@ -62,10 +77,6 @@ pub async fn create(
         name: "general".to_owned(),
     };
 
-    let mut transaction = db.begin().await?;
-    if lock_and_count_memberships(&mut transaction, owner_id).await? >= i64::from(max_servers) {
-        return Err(CreateServerError::LimitReached);
-    }
     sqlx::query!(
         "INSERT INTO servers (id, owner_id, name) VALUES ($1, $2, $3)",
         server.id,
@@ -98,25 +109,36 @@ pub async fn create(
 }
 
 /// Counts the servers a user is a member of. Until the transaction ends, other calls for the same
-/// user wait, so call this before adding a membership to keep the user within the limit.
+/// user return `None`, so call this before adding a membership to keep the user within the limit.
 async fn lock_and_count_memberships(
     transaction: &mut PgConnection,
     user_id: Uuid,
-) -> sqlx::Result<i64> {
-    // The count must be a second statement: one that waited for the lock would still count the
-    // members from before it waited.
-    sqlx::query!(
-        "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
+) -> sqlx::Result<Option<i64>> {
+    // Never wait for the lock: waiting requests hold a connection each, so one user could use up
+    // the pool for everyone.
+    let locked = sqlx::query!(
+        "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE NOWAIT",
         user_id,
     )
     .fetch_optional(&mut *transaction)
-    .await?;
+    .await;
+    if let Err(error) = locked {
+        let code = error.as_database_error().and_then(|error| error.code());
+        return if code.as_deref() == Some(LOCK_NOT_AVAILABLE) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+
+    // A separate statement, so that it sees what the previous holder of the lock saved.
     sqlx::query_scalar!(
         r#"SELECT count(*) AS "count!" FROM members WHERE user_id = $1"#,
         user_id,
     )
     .fetch_one(transaction)
     .await
+    .map(Some)
 }
 
 /// Lists one page of the servers a user is a member of, always oldest first.
