@@ -352,6 +352,19 @@ async fn logging_in_ignores_capitals_and_spaces_around_the_email(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_longest_password_can_log_in(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    // The limit counts characters, and each of these is two bytes.
+    let password = "\u{e9}".repeat(128);
+    let request = RegisterRequest {
+        password: password.as_str().into(),
+        ..ada()
+    };
+    register_ok(&murmur, &request).await;
+    login_ok(&murmur, "ada@example.com", &password).await;
+}
+
+#[sqlx::test(migrations = false)]
 async fn each_login_is_a_separate_session(db: PgPool) {
     let murmur = Setup::new(db).start().await;
     let registered = register_ok(&murmur, &ada()).await;
@@ -380,12 +393,15 @@ async fn a_failed_login_does_not_say_what_was_wrong(db: PgPool) {
     let murmur = Setup::new(db).start().await;
     register_ok(&murmur, &ada()).await;
 
+    let too_long = "a".repeat(129);
     let mut bodies = Vec::new();
     for (email, password) in [
         ("ada@example.com", "wrong horse battery"),
         // Passwords are never trimmed.
         ("ada@example.com", " correct horse battery "),
         ("ada@example.com", ""),
+        ("ada@example.com", &too_long),
+        ("nobody@example.com", &too_long),
         ("nobody@example.com", "correct horse battery"),
         ("not an email", "correct horse battery"),
         ("a\0da@example.com", "correct horse battery"),

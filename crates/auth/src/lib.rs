@@ -18,7 +18,7 @@ use uuid::Uuid;
 pub use access_token::AccessClaims;
 use access_token::AccessTokens;
 pub use new_account::NewAccount;
-use new_account::is_email;
+use new_account::{MAX_PASSWORD_LENGTH, is_email};
 use password::PasswordHasher;
 use refresh_token::RefreshToken;
 
@@ -78,9 +78,12 @@ impl Auth {
         request: LoginRequest,
         user_agent: Option<&str>,
     ) -> anyhow::Result<Option<AuthResponse>> {
-        let email = request.email.trim();
+        let LoginRequest { email, password } = request;
+        let email = email.trim();
         // No account has an invalid email, and Postgres fails on one with a null character.
-        let credentials = if is_email(email) {
+        // No account has a longer password either, so never hash one.
+        let can_exist = is_email(email) && password.expose().chars().count() <= MAX_PASSWORD_LENGTH;
+        let credentials = if can_exist {
             users::find_credentials(&self.db, email).await?
         } else {
             None
@@ -90,14 +93,12 @@ impl Auth {
             password_hash,
         }) = credentials
         else {
-            self.passwords.hash(request.password).await?;
+            // It can be as large as the request body, so free it before waiting for a hashing slot.
+            drop(password);
+            self.passwords.hash("placeholder".into()).await?;
             return Ok(None);
         };
-        if !self
-            .passwords
-            .verify(request.password, password_hash)
-            .await?
-        {
+        if !self.passwords.verify(password, password_hash).await? {
             return Ok(None);
         }
 
