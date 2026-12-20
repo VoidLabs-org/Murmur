@@ -70,6 +70,23 @@ async fn guessing_a_password_blocks_the_email_from_that_ip_only(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn another_spelling_of_an_email_shares_its_limit(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let alice = RegisterRequest {
+        email: "alice.smith@example.com".to_owned(),
+        ..ada()
+    };
+    register_ok(&murmur, &alice).await;
+
+    for _ in 0..10 {
+        assert_wrong_password(&murmur, "alice.smith@example.com").await;
+    }
+    // Postgres lowercases a dotted capital I to a plain i, so this is the same account.
+    let response = login(&murmur, "al\u{130}ce.smith@example.com", PASSWORD).await;
+    assert_rate_limited(response).await;
+}
+
+#[sqlx::test(migrations = false)]
 async fn one_ip_cannot_try_many_emails(db: PgPool) {
     let mut murmur = Setup::new(db).start().await;
     register_ok(&murmur, &ada()).await;

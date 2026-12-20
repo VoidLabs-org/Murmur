@@ -1,9 +1,10 @@
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
-use redis::aio::{ConnectionManager, ConnectionManagerConfig};
+use redis::aio::MultiplexedConnection;
 use sha2::{Digest, Sha256};
+use tokio::{sync::Mutex, time::timeout};
 
 use crate::config::RedisSettings;
 
@@ -25,22 +26,21 @@ impl RateLimit {
 
 /// Counts requests in Redis, so that every instance of a service shares the counts.
 pub struct RateLimiter {
-    redis: ConnectionManager,
+    client: redis::Client,
+    /// Shared by every request, and empty until the first one or after a failure.
+    ///
+    /// The crate's `ConnectionManager` is not used, because it never replaces a connection that
+    /// Redis refused during setup or that stopped answering.
+    connection: Mutex<Option<MultiplexedConnection>>,
     key_prefix: String,
 }
 
 impl RateLimiter {
-    /// Connects on first use, so a service can start while Redis is down. Needs a Tokio runtime.
+    /// Connects on first use, so a service can start while Redis is down.
     pub fn new(settings: &RedisSettings) -> anyhow::Result<Self> {
-        let client =
-            redis::Client::open(settings.url.expose()).context("REDIS_URL is not valid")?;
-        // Requests do not wait for retries: the next request starts another attempt.
-        let config = ConnectionManagerConfig::new()
-            .set_number_of_retries(0)
-            .set_connection_timeout(Some(REDIS_TIMEOUT))
-            .set_response_timeout(Some(REDIS_TIMEOUT));
         Ok(Self {
-            redis: ConnectionManager::new_lazy_with_config(client, config)?,
+            client: redis::Client::open(settings.url.expose()).context("REDIS_URL is not valid")?,
+            connection: Mutex::new(None),
             key_prefix: settings.key_prefix.clone(),
         })
     }
@@ -51,9 +51,18 @@ impl RateLimiter {
     /// first request, and refused requests do not extend it. If Redis fails, this logs an error and
     /// allows the request.
     pub async fn allow(&self, name: &str, subject: &str, limit: RateLimit) -> bool {
-        match self.count(name, subject, limit.period).await {
+        let count = async { anyhow::Ok(self.count(name, subject, limit.period).await?) };
+        let count = timeout(REDIS_TIMEOUT, count)
+            .await
+            .unwrap_or_else(|_| Err(anyhow!("Redis took too long to answer")));
+        match count {
             Ok(count) => count <= u64::from(limit.requests),
             Err(error) => {
+                // The next request connects again, whatever went wrong. If the lock is taken,
+                // another request is already doing so.
+                if let Ok(mut connection) = self.connection.try_lock() {
+                    *connection = None;
+                }
                 tracing::error!(%error, limit = name, "cannot count requests, so allowing this one");
                 true
             }
@@ -77,8 +86,20 @@ impl RateLimiter {
             .ignore()
             .cmd("INCR")
             .arg(&key)
-            .query_async(&mut self.redis.clone())
+            .query_async(&mut self.connection().await?)
             .await?;
         Ok(count)
+    }
+
+    /// Returns the shared connection, after opening it if there is none.
+    async fn connection(&self) -> redis::RedisResult<MultiplexedConnection> {
+        // Held while connecting, so that a burst of requests opens one connection.
+        let mut shared = self.connection.lock().await;
+        if let Some(connection) = &*shared {
+            return Ok(connection.clone());
+        }
+        let connection = self.client.get_multiplexed_async_connection().await?;
+        *shared = Some(connection.clone());
+        Ok(connection)
     }
 }

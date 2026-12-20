@@ -71,6 +71,16 @@ impl Auth {
         Ok(response)
     }
 
+    /// Returns the form of an email that is the same for every way to write it when logging in, or
+    /// `None` if no account can have it.
+    pub async fn canonical_email(&self, email: &str) -> anyhow::Result<Option<String>> {
+        let email = email.trim();
+        if !is_email(email) {
+            return Ok(None);
+        }
+        Ok(Some(users::canonical_email(&self.db, email).await?))
+    }
+
     /// Starts another session for an existing user, or returns `None` if the email or password is
     /// wrong.
     ///

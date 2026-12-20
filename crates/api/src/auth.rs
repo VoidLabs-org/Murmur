@@ -63,10 +63,14 @@ pub async fn login(
     headers: HeaderMap,
     JsonBody(request): JsonBody<LoginRequest>,
 ) -> Result<Json<AuthResponse>, ApiError> {
-    state
-        .rate_limits
-        .check_login(client.ip(), &request.email)
-        .await?;
+    state.rate_limits.check_login(client.ip()).await?;
+    // An email that no account can have needs no limit of its own.
+    if let Some(email) = state.auth.canonical_email(&request.email).await? {
+        state
+            .rate_limits
+            .check_login_email(client.ip(), &email)
+            .await?;
+    }
     let response = state.auth.login(request, user_agent(&headers)).await?;
     response.map(Json).ok_or_else(|| {
         ApiError::new(

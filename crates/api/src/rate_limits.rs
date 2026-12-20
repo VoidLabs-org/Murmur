@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use murmur_common::{
     error::ApiError,
@@ -29,25 +29,29 @@ impl RateLimits {
 
     /// Counts every attempt, whether or not the password turns out to be right.
     ///
-    /// Attempts on an email are counted per IP, so a stranger cannot lock its owner out.
-    pub async fn check_login(&self, ip: IpAddr, email: &str) -> Result<(), ApiError> {
-        // The IP goes first, which also caps how many emails one IP can make Redis remember.
-        self.check("login_ip", &ip.to_string(), self.login_per_ip)
-            .await?;
-        // The same email as far as logging in is concerned.
-        let email = email.trim().to_lowercase();
-        let subject = format!("{ip} {email}");
+    /// Call it before [`Self::check_login_email`], because it also caps how many emails one client
+    /// can make Redis remember.
+    pub async fn check_login(&self, ip: IpAddr) -> Result<(), ApiError> {
+        self.check("login_ip", &network(ip), self.login_per_ip)
+            .await
+    }
+
+    /// Counts attempts on an email per IP, so a stranger cannot lock its owner out.
+    ///
+    /// `email` must be in its canonical form, or each way to write it gets a limit of its own.
+    pub async fn check_login_email(&self, ip: IpAddr, email: &str) -> Result<(), ApiError> {
+        let subject = format!("{} {email}", network(ip));
         self.check("login_email_and_ip", &subject, self.login_per_email_and_ip)
             .await
     }
 
     pub async fn check_register(&self, ip: IpAddr) -> Result<(), ApiError> {
-        self.check("register_ip", &ip.to_string(), self.register_per_ip)
+        self.check("register_ip", &network(ip), self.register_per_ip)
             .await
     }
 
     pub async fn check_refresh(&self, ip: IpAddr) -> Result<(), ApiError> {
-        self.check("refresh_ip", &ip.to_string(), self.refresh_per_ip)
+        self.check("refresh_ip", &network(ip), self.refresh_per_ip)
             .await
     }
 
@@ -56,6 +60,38 @@ impl RateLimits {
             Ok(())
         } else {
             Err(ApiError::rate_limited())
+        }
+    }
+}
+
+/// Returns what counts as one IP: an IPv4 address, or the first 64 bits of an IPv6 address.
+///
+/// One IPv6 customer usually has at least that whole range, so could use a new address each time.
+fn network(ip: IpAddr) -> String {
+    // A dual-stack socket reports IPv4 clients as IPv6 addresses.
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => {
+            let first_half = Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64));
+            format!("{first_half}/64")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ipv6_customer_counts_as_one_ip() {
+        for (ip, expected) in [
+            ("203.0.113.7", "203.0.113.7"),
+            ("::ffff:203.0.113.7", "203.0.113.7"),
+            ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+            ("2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"),
+            ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+        ] {
+            assert_eq!(network(ip.parse().unwrap()), expected, "{ip}");
         }
     }
 }
