@@ -58,7 +58,6 @@ pub enum ErrorCode {
     InvalidCredentials,
     /// The access token or refresh token is missing, invalid, expired or revoked.
     Unauthorized,
-    /// The user is already a member of as many servers as allowed.
     ServerLimitReached,
     RateLimited,
     /// Something failed on our side. The cause is only in the logs.

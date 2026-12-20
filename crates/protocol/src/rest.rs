@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 use crate::Secret;
 
-/// Body of `POST /v1/auth/register`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct RegisterRequest {
@@ -26,7 +25,6 @@ pub struct RegisterRequest {
     pub password: Secret,
 }
 
-/// Body of `POST /v1/auth/login`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct LoginRequest {
@@ -43,7 +41,6 @@ pub struct AuthResponse {
     pub refresh_token: Secret,
 }
 
-/// Body of `POST /v1/auth/refresh`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct RefreshRequest {
@@ -68,7 +65,6 @@ pub struct CurrentUser {
     pub email: String,
 }
 
-/// Body of `POST /v1/servers`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct CreateServerRequest {
@@ -90,7 +86,6 @@ pub struct PageQuery {
     pub limit: Option<u32>,
 }
 
-/// Reply of `GET /v1/servers`: one page of the servers the user is a member of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct ServerList {

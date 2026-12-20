@@ -14,9 +14,6 @@ export type Channel = { id: string, type: ChannelType, name: string, };
 
 export type ChannelType = "text";
 
-/**
- * A frame the client sends.
- */
 export type ClientFrame = { 
 /**
  * Always null: only the gateway numbers its frames.
@@ -25,33 +22,14 @@ seq: number | null, } & ({ "op": "IDENTIFY", "d": {
 /**
  * An access token.
  */
-token: Secret, } } | { "op": "RESUME", "d": { 
-/**
- * An access token.
- */
-token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { 
-/**
- * The last `seq` the client received.
- */
-last_seq: number, } });
+token: Secret, } } | { "op": "RESUME", "d": { token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { last_seq: number, } });
 
 export type ClientOp = { "op": "IDENTIFY", "d": { 
 /**
  * An access token.
  */
-token: Secret, } } | { "op": "RESUME", "d": { 
-/**
- * An access token.
- */
-token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { 
-/**
- * The last `seq` the client received.
- */
-last_seq: number, } };
+token: Secret, } } | { "op": "RESUME", "d": { token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { last_seq: number, } };
 
-/**
- * Body of `POST /v1/servers`.
- */
 export type CreateServerRequest = { name: string, };
 
 /**
@@ -73,9 +51,6 @@ export type ErrorResponse = { code: ErrorCode, message: string,
  */
 details: { [key in string]: string }, };
 
-/**
- * A frame the gateway sends.
- */
 export type GatewayFrame = { 
 /**
  * Counts the events of a gateway session, starting with `READY` at 1. Null on `HELLO`,
@@ -96,9 +71,6 @@ service: string, version: string, };
 
 export type HealthStatus = "ok";
 
-/**
- * Body of `POST /v1/auth/login`.
- */
 export type LoginRequest = { email: string, password: Secret, };
 
 /**
@@ -118,9 +90,6 @@ after?: string,
  */
 limit?: number, };
 
-/**
- * Body of `POST /v1/auth/refresh`.
- */
 export type RefreshRequest = { refresh_token: Secret, };
 
 /**
@@ -128,9 +97,6 @@ export type RefreshRequest = { refresh_token: Secret, };
  */
 export type RefreshResponse = { access_token: Secret, refresh_token: Secret, };
 
-/**
- * Body of `POST /v1/auth/register`.
- */
 export type RegisterRequest = { username: string, display_name: string, email: string, password: Secret, };
 
 /**
@@ -143,9 +109,6 @@ export type Secret = string;
 
 export type Server = { id: string, owner_id: string, name: string, };
 
-/**
- * Reply of `GET /v1/servers`: one page of the servers the user is a member of.
- */
 export type ServerList = { servers: Array<Server>, };
 
 /**
