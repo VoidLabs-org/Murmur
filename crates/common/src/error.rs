@@ -60,6 +60,14 @@ impl ApiError {
             "Log in to continue.",
         )
     }
+
+    pub fn rate_limited() -> Self {
+        Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimited,
+            "Too many attempts. Try again later.",
+        )
+    }
 }
 
 /// Logs an unexpected failure and hides its cause from the client.

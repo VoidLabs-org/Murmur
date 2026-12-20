@@ -77,7 +77,9 @@ async fn an_expired_access_token_is_refused(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_taken_email_or_username_is_refused_whatever_its_capitals(db: PgPool) {
-    let murmur = Setup::new(db).start().await;
+    let mut setup = Setup::new(db);
+    setup.api.register_limit_per_ip.requests = 100;
+    let murmur = setup.start().await;
     register_ok(&murmur, &ada()).await;
 
     for email in ["Ada@example.com", "aDA@EXAMPLE.com"] {
@@ -173,7 +175,9 @@ async fn every_invalid_field_is_reported_at_once(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn each_field_follows_its_limits(db: PgPool) {
-    let murmur = Setup::new(db).start().await;
+    let mut setup = Setup::new(db);
+    setup.api.register_limit_per_ip.requests = 100;
+    let murmur = setup.start().await;
     let email = |length: usize| format!("{}@example.com", "a".repeat(length - 12));
     let cases = [
         ("username", "ab".to_owned(), false),
@@ -420,7 +424,9 @@ async fn reusing_a_refresh_token_ends_only_its_session(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn disconnecting_does_not_stop_a_reused_token_from_ending_its_session(db: PgPool) {
-    let murmur = Setup::new(db.clone()).start().await;
+    let mut setup = Setup::new(db.clone());
+    setup.api.refresh_limit_per_ip.requests = 100;
+    let murmur = setup.start().await;
     let stolen = register_ok(&murmur, &ada()).await;
     let mut newest = refresh_ok(&murmur, &stolen.refresh_token).await;
 

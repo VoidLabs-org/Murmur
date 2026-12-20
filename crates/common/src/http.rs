@@ -31,6 +31,8 @@ pub async fn serve(addr: SocketAddr, router: Router) -> anyhow::Result<()> {
 }
 
 /// Serves `router` until `shutdown` resolves, then gives open requests `drain_limit` to finish.
+///
+/// Handlers can read the client's socket address with `ConnectInfo<SocketAddr>`.
 pub async fn serve_until(
     listener: TcpListener,
     router: Router,
@@ -38,7 +40,8 @@ pub async fn serve_until(
     drain_limit: Duration,
 ) -> anyhow::Result<()> {
     let (stopping, stop_requested) = oneshot::channel();
-    let server = axum::serve(listener, router).with_graceful_shutdown(async move {
+    let service = router.into_make_service_with_connect_info::<SocketAddr>();
+    let server = axum::serve(listener, service).with_graceful_shutdown(async move {
         shutdown.await;
         let _ = stopping.send(());
     });

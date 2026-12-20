@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use murmur_common::config::RedisSettings;
+use murmur_common::{config::RedisSettings, rate_limit::RateLimit};
 use murmur_protocol::Secret;
 
 /// Timings and limits, passed in at startup so that tests can shorten them.
@@ -34,18 +34,5 @@ impl Settings {
             refresh_limit_per_ip: RateLimit::new(30, Duration::from_mins(1)),
             max_servers_per_user: 100,
         }
-    }
-}
-
-/// At most `requests` in each `period`.
-#[derive(Debug, Clone, Copy)]
-pub struct RateLimit {
-    pub requests: u32,
-    pub period: Duration,
-}
-
-impl RateLimit {
-    pub fn new(requests: u32, period: Duration) -> Self {
-        Self { requests, period }
     }
 }

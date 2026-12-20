@@ -82,6 +82,15 @@ pub struct Credentials {
     pub password_hash: String,
 }
 
+/// Returns the form in which emails are compared: two that share it belong to the same account.
+///
+/// Only Postgres can tell, because Rust lowercases some characters differently.
+pub async fn canonical_email(db: &PgPool, email: &str) -> sqlx::Result<String> {
+    sqlx::query_scalar!(r#"SELECT lower($1) AS "email!""#, email)
+        .fetch_one(db)
+        .await
+}
+
 /// Finds the user with this email, whatever its capitals.
 pub async fn find_credentials(db: &PgPool, email: &str) -> sqlx::Result<Option<Credentials>> {
     let row = sqlx::query!(
