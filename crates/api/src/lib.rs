@@ -3,6 +3,7 @@
 mod auth;
 mod json;
 mod page;
+mod rate_limits;
 mod servers;
 mod settings;
 mod users;
@@ -20,7 +21,10 @@ use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
-pub use settings::{RateLimit, Settings};
+pub use murmur_common::rate_limit::RateLimit;
+pub use settings::Settings;
+
+use rate_limits::RateLimits;
 
 /// Origins the desktop webview uses: Windows, then macOS and Linux, then the Vite dev server.
 const CLIENT_ORIGINS: [HeaderValue; 3] = [
@@ -34,6 +38,7 @@ const CLIENT_ORIGINS: [HeaderValue; 3] = [
 struct AppState {
     db: PgPool,
     auth: Arc<Auth>,
+    rate_limits: Arc<RateLimits>,
     max_servers_per_user: u32,
 }
 
@@ -48,6 +53,7 @@ impl AppState {
         Ok(Self {
             db,
             auth: Arc::new(auth),
+            rate_limits: Arc::new(RateLimits::new(settings)?),
             max_servers_per_user: settings.max_servers_per_user,
         })
     }

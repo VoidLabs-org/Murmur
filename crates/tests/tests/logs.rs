@@ -1,38 +1,18 @@
 //! Alone in its file, because it captures the logs of the whole process.
 
-use std::{
-    io::{self, Write},
-    sync::Mutex,
-};
-
-use murmur_common::telemetry;
 use murmur_protocol::{
     AuthResponse, ClientOp, CloseCode, GatewayOp, LoginRequest, RefreshRequest, RefreshResponse,
     RegisterRequest, Secret,
 };
-use murmur_tests::{GatewayClient, Setup};
+use murmur_tests::{GatewayClient, Setup, logs};
 use reqwest::StatusCode;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-static LOGS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-
-struct Capture;
-
-impl Write for Capture {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        LOGS.lock().expect("no writer panics").write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 #[sqlx::test(migrations = false)]
 async fn tokens_and_passwords_are_never_logged(db: PgPool) {
     // The second directive is what someone debugging the gateway could set.
-    telemetry::init_with("trace,tungstenite::protocol=trace", true, || Capture);
+    logs::capture("trace,tungstenite::protocol=trace");
     let murmur = Setup::new(db).start().await;
     let request = RegisterRequest {
         username: "ada".to_owned(),
@@ -125,7 +105,7 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
     // The WebSocket library writes the bytes of a frame in hex.
     let token_in_hex: String = token.expose().bytes().map(|b| format!("{b:02x}")).collect();
 
-    let logs = String::from_utf8(LOGS.lock().unwrap().clone()).unwrap();
+    let logs = logs::take();
     assert!(logs.contains("/v1/auth/register"), "nothing was captured");
     let (_, refresh_secret) = created.refresh_token.expose().split_once('.').unwrap();
     let (_, login_refresh_secret) = logged_in.refresh_token.expose().split_once('.').unwrap();

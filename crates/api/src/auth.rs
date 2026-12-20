@@ -1,6 +1,8 @@
+use std::net::SocketAddr;
+
 use axum::{
     Json,
-    extract::{FromRequestParts, State},
+    extract::{ConnectInfo, FromRequestParts, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
 };
 use murmur_auth::{AccessClaims, NewAccount};
@@ -32,10 +34,13 @@ impl FromRequestParts<AppState> for Authenticated {
 
 pub async fn register(
     State(state): State<AppState>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     JsonBody(request): JsonBody<RegisterRequest>,
 ) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
     let account = NewAccount::parse(request).map_err(ApiError::validation_failed)?;
+    // Counted after validation, so that typing slips do not use up the few attempts.
+    state.rate_limits.check_register(client.ip()).await?;
     match state.auth.register(account, user_agent(&headers)).await {
         Ok(response) => Ok((StatusCode::CREATED, Json(response))),
         Err(CreateUserError::EmailTaken) => Err(ApiError::new(
@@ -54,9 +59,14 @@ pub async fn register(
 
 pub async fn login(
     State(state): State<AppState>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     JsonBody(request): JsonBody<LoginRequest>,
 ) -> Result<Json<AuthResponse>, ApiError> {
+    state
+        .rate_limits
+        .check_login(client.ip(), &request.email)
+        .await?;
     let response = state.auth.login(request, user_agent(&headers)).await?;
     response.map(Json).ok_or_else(|| {
         ApiError::new(
@@ -69,8 +79,10 @@ pub async fn login(
 
 pub async fn refresh(
     State(state): State<AppState>,
+    ConnectInfo(client): ConnectInfo<SocketAddr>,
     JsonBody(request): JsonBody<RefreshRequest>,
 ) -> Result<Json<RefreshResponse>, ApiError> {
+    state.rate_limits.check_refresh(client.ip()).await?;
     let response = state.auth.refresh(&request.refresh_token).await?;
     response.map(Json).ok_or_else(ApiError::unauthorized)
 }

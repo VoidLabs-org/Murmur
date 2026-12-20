@@ -12,6 +12,8 @@
 //! }
 //! ```
 
+pub mod logs;
+
 use std::{env, time::Duration};
 
 use axum::Router;
