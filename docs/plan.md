@@ -27,7 +27,7 @@ The project ships in three phases: core chat first, community features second, A
 | Phase       | Feature                                          | Notes                                                                  |
 | ----------- | ------------------------------------------------ | ---------------------------------------------------------------------- |
 | 1 Core      | Accounts: sign-up, login, sessions, avatars      | Argon2 password hashing, short-lived access tokens plus refresh tokens |
-| 1 Core      | Servers, text channels, invites                  | Invite links with expiry and use limits                                |
+| 1 Core      | Servers, text channels, invites                  | Invite codes with expiry and use limits                                |
 | 1 Core      | Real-time messages: send, edit, delete, reply    | Delivered over the WebSocket gateway                                   |
 | 1 Core      | Message history with infinite scroll             | Cursor pagination over REST                                            |
 | 1 Core      | Presence and typing indicators                   | Redis-backed, with TTLs                                                |
@@ -64,7 +64,7 @@ The backend is Rust on Axum and Tokio, the client is Tauri 2 with React and Type
 
 **Decisions**
 
-1. **REST for request/response, WebSocket for live events.** Login, history, uploads and settings use REST. New messages, edits, reactions, typing and presence use the WebSocket.
+1. **REST for request/response, WebSocket for live events.** Login, history, uploads and settings use REST. Sending, editing and deleting a message also use REST, so permission checks, rate limits and errors exist once. The WebSocket carries the resulting events, plus typing and presence.
 2. **No GraphQL.** Chat data is simple and cursor-paginated, and GraphQL subscriptions would run over a WebSocket anyway.
 3. **No gRPC to the client.** Webviews do not speak it natively. gRPC with tonic stays an option for internal service calls if the monolith is ever split.
 4. **Tauri over Slint for the client.** Tauri gives rich text, emoji and embeds with proven web libraries. The webview costs more memory than a native toolkit, so the client follows the memory rules in the client section and publishes its numbers.
@@ -79,23 +79,44 @@ Clients reach two services. Redis carries live events to the gateway and the eve
 
 **Message flow (sending a message)**
 
-1. The client sends the message (REST or WebSocket) with its auth token.
+1. The client sends the message over REST with its auth token.
 2. The service checks the token, the channel permissions and the rate limit.
 3. The message gets a time-ordered ID and is written to Postgres.
 4. The service publishes a `message.create` event to Redis pub/sub for the channel.
 5. Every gateway instance subscribed to that channel pushes the event to its connected clients.
 6. The same event goes onto the event stream, where AI workers pick it up for embeddings and moderation.
 
-**Reconnects.** Each client remembers the last event or message ID it saw. After a dropped connection it reconnects, sends that ID in a resume request and receives what it missed; if the gap is too large it refetches history over REST.
+**Reconnects.** Each client remembers the `seq` of the last event it saw. After a dropped connection it reconnects, sends that `seq` in a resume request and receives what it missed. If the gap is too large, it identifies again and refetches over REST.
 
-**Delivery guarantees.** Redis pub/sub is at-most-once, so a gateway that drops off briefly misses events; clients recover through resume or a REST refetch. Postgres is the source of truth, so a reconciliation job re-queues messages that have no embedding yet, which covers a crash between the commit and the publish. A transactional outbox table is a stretch goal.
+**Delivery guarantees.** Redis pub/sub is at-most-once, so a gateway that loses its Redis connection may miss events. It then ends its gateway sessions, so its clients identify again and refetch over REST. Postgres is the source of truth, so a reconciliation job re-queues messages that have no embedding yet, which covers a crash between the commit and the publish. A transactional outbox table is a stretch goal.
 
 **Scaling notes**
 
-- Gateways are stateless apart from their open sockets, so more instances can be added behind a load balancer. Redis pub/sub fans events out between them.
+- A gateway holds only its open sockets and the recent events of its gateway sessions ([ADR 0005](adr/0005-missed-events-in-gateway-memory.md)), so more instances can be added behind a load balancer. Redis pub/sub fans events out between them.
 - Messages are keyed by (channel, id), so recent history stays on hot pages; partitioning is deferred until benchmarks show a need.
 - Presence and typing state live in Redis with short TTLs, never in Postgres.
 - AI workers scale separately and can fall behind without affecting chat latency.
+
+## Chat rules
+
+These rules were settled for the Real-time chat milestone. The limits are settings, so they can change without a redesign.
+
+| Topic                        | Rule                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Permissions before roles     | Only the owner can rename or delete the server, manage channels, create invites and delete other people's messages. Every member can read and write in every channel, and edit or delete their own messages. The checks live in one place so roles can replace them.                                                                   |
+| Message text                 | 1 to 4,000 characters. Markdown: bold, italic, strikethrough, inline code, code blocks, quotes, lists and links. No headings, images or raw HTML. Mentions and channel links stay plain text until read state exists.                                                                                                                  |
+| Editing                      | No time limit. The message shows "(edited)".                                                                                                                                                                                                                                                                                           |
+| Deleting a message           | It disappears for everyone and its text is erased from the database at once. The empty row stays, so a reply to it shows "Original message was deleted".                                                                                                                                                                               |
+| Sending while offline        | Messages wait as "Sending…" and go out in order after reconnecting. "Not sent", with Retry and Delete, shows only if the server rejects a message or it has waited 5 minutes. Waiting messages are lost when the app closes.                                                                                                           |
+| Message rate limit           | 10 messages per 10 seconds per user, across all channels. The client waits and sends again by itself.                                                                                                                                                                                                                                  |
+| Channels                     | Names have 1 to 50 characters: lower-case letters of any language, numbers and hyphens. They are unique within the server. Topics have up to 200 characters. A server has up to 100 channels, listed oldest first, and may have none.                                                                                                  |
+| Deleting a channel or server | Permanent, including its messages. A channel asks for confirmation; a server asks the owner to type its name.                                                                                                                                                                                                                          |
+| Invites                      | A random code that expires after 1 day, 7 days (default) or never, with 1, 10, 100 or unlimited uses (default). People paste it under "Add a server"; links that open the app come later. Accepting an invite to a server the user is already in opens that server and does not count as a use. New members can read earlier messages. |
+| Server size                  | Up to 1,000 members. The client loads the whole member list in pages and groups it into Online and Offline.                                                                                                                                                                                                                            |
+| Leaving                      | Any member except the owner can leave. Their messages stay. The owner can only delete the server.                                                                                                                                                                                                                                      |
+| Presence                     | Online, idle or offline, set automatically. Idle after 10 minutes without input in the app; offline 15 seconds after the last connection drops. A user with several connections is online if any of them is active. Do-not-disturb waits for notifications. Custom status text is not in v1.                                           |
+| Typing                       | The client reports it at most every 5 seconds. The indicator disappears after 8 seconds or when that person's message arrives. It names up to two people, then says "Several people are typing".                                                                                                                                       |
+| Profile                      | Users can change their display name. Photos wait for uploads, so avatars show initials.                                                                                                                                                                                                                                                |
 
 ## REST API
 
@@ -121,6 +142,7 @@ The REST API is versioned under `/v1`, speaks JSON and covers everything that is
 | Servers    | `GET /v1/servers`                                           | Servers the user belongs to                |
 | Servers    | `PATCH /v1/servers/{id}`                                    | Rename, change icon                        |
 | Servers    | `DELETE /v1/servers/{id}`                                   | Delete (owner only)                        |
+| Servers    | `DELETE /v1/servers/{id}/members/@me`                       | Leave a server                             |
 | Channels   | `GET /v1/servers/{id}/channels`                             | List channels                              |
 | Channels   | `POST /v1/servers/{id}/channels`                            | Create a channel                           |
 | Channels   | `PATCH /v1/channels/{id}`                                   | Rename, set topic, permissions             |
@@ -154,32 +176,34 @@ The client opens one WebSocket per session, authenticates once and then receives
 1. Client connects to `wss://<host>/gateway?v=1`.
 2. Server sends `HELLO` with the heartbeat interval.
 3. Client sends `IDENTIFY` with its access token, or `RESUME` with its session ID and last seen `seq`.
-4. Server answers `READY` (session ID, current user, server and channel list) or `INVALID_SESSION`, which tells the client to identify again and refetch state over REST.
+4. Server answers `READY` (session ID, current user, server and channel list) or `INVALID_SESSION`, which tells the client to identify again and refetch state over REST. A successful `RESUME` is answered with the missed events.
 5. Client sends `HEARTBEAT` at the given interval; the server replies `HEARTBEAT_ACK`. Two missed acks mean the client reconnects with `RESUME`.
 
 **Client to server**
 
-| Op                | Payload                       | Purpose                              |
-| ----------------- | ----------------------------- | ------------------------------------ |
-| `IDENTIFY`        | token                         | Start a session                      |
-| `RESUME`          | token, session ID, last `seq` | Replay missed events after a drop    |
-| `HEARTBEAT`       | last `seq`                    | Keep-alive                           |
-| `TYPING`          | channel ID                    | Show a typing indicator              |
-| `PRESENCE_UPDATE` | status                        | Set online, idle or do-not-disturb   |
-| `SEND_MESSAGE`    | channel ID, content, `nonce`  | Optional alternative to REST sending |
+| Op                | Payload                       | Purpose                           |
+| ----------------- | ----------------------------- | --------------------------------- |
+| `IDENTIFY`        | token                         | Start a session                   |
+| `RESUME`          | token, session ID, last `seq` | Replay missed events after a drop |
+| `HEARTBEAT`       | last `seq`                    | Keep-alive                        |
+| `TYPING`          | channel ID                    | Show a typing indicator           |
+| `PRESENCE_UPDATE` | status                        | Set online or idle                |
 
 **Server to client events**
 
-| Event                                                | Sent when                                           |
-| ---------------------------------------------------- | --------------------------------------------------- |
-| `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE` | A message in a channel the user can see changes     |
-| `REACTION_ADD`, `REACTION_REMOVE`                    | A reaction changes                                  |
-| `TYPING_START`                                       | Someone starts typing (expires after a few seconds) |
-| `PRESENCE_UPDATE`                                    | A member’s status changes                           |
-| `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE` | Channel structure changes                           |
-| `MEMBER_JOIN`, `MEMBER_LEAVE`, `MEMBER_UPDATE`       | Membership or roles change                          |
-| `READ_STATE_UPDATE`                                  | The user’s read position changes on another device  |
-| `AI_RESULT`                                          | A requested summary or answer is ready (Phase 3)    |
+| Event                                                | Sent when                                          |
+| ---------------------------------------------------- | -------------------------------------------------- |
+| `MESSAGE_CREATE`, `MESSAGE_UPDATE`, `MESSAGE_DELETE` | A message in a channel the user can see changes    |
+| `REACTION_ADD`, `REACTION_REMOVE`                    | A reaction changes                                 |
+| `TYPING_START`                                       | Someone starts typing                              |
+| `PRESENCE_UPDATE`                                    | A member’s presence changes                        |
+| `SERVER_CREATE`                                      | The user creates or joins a server                 |
+| `SERVER_UPDATE`                                      | A server is renamed                                |
+| `SERVER_DELETE`                                      | A server is deleted, or the user leaves it         |
+| `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE` | Channel structure changes                          |
+| `MEMBER_JOIN`, `MEMBER_LEAVE`, `MEMBER_UPDATE`       | Membership, roles or a display name changes        |
+| `READ_STATE_UPDATE`                                  | The user’s read position changes on another device |
+| `AI_RESULT`                                          | A requested summary or answer is ready (Phase 3)   |
 
 **Close codes**
 
@@ -189,14 +213,20 @@ The client opens one WebSocket per session, authenticates once and then receives
 | 4001 | `NotIdentified`     | The client did not identify in time, or sent another frame that needs it to | Reconnect and identify              |
 | 4002 | `BadToken`          | The access token is invalid or expired, or its session has ended            | Refresh its tokens, or log in again |
 | 4003 | `AlreadyIdentified` | The client identified twice, or tried to resume after identifying           | Not retry: this is a client bug     |
-| 4004 | `HeartbeatTimeout`  | No heartbeat arrived in time                                                | Reconnect                           |
+| 4004 | `HeartbeatTimeout`  | No heartbeat arrived in time                                                | Reconnect and resume                |
+| 4005 | `SessionEnded`      | The user logged out of this session                                         | Show the login screen               |
+| 4006 | `TooSlow`           | 256 events are waiting to be sent                                           | Reconnect and resume                |
 
 If something fails on the gateway's side, it closes with the standard code 1011 and the client should reconnect.
 
+Logging out closes only the connections of that session. An access token that expires does not close an open connection.
+
 **Reliability rules**
 
-- The server keeps a short per-session replay buffer in Redis; a `RESUME` inside that window replays missed events in order, otherwise the client gets `INVALID_SESSION` and refetches over REST.
-- Each connection has a bounded outgoing queue. A client that cannot keep up is disconnected with a close code that tells it to reconnect, instead of slowing the gateway.
+- The gateway keeps each gateway session in its memory for 2 minutes after the connection drops, with up to 1,000 events ([ADR 0005](adr/0005-missed-events-in-gateway-memory.md)). A `RESUME` inside both limits replays the missed events in order; otherwise the client gets `INVALID_SESSION`.
+- After `INVALID_SESSION` the client drops its cached messages, identifies again and loads the newest 50 of the open channel. Other channels reload when opened. Fetching only newer messages would miss edits and deletes.
+- A gateway that loses its Redis connection may have missed events, so it ends all its gateway sessions.
+- Each connection has a bounded outgoing queue. A client that cannot keep up is disconnected with `TooSlow` instead of slowing the gateway.
 - Events are filtered per user: the gateway only sends events for channels the user has permission to view.
 - Payloads start as JSON for easy debugging; a binary encoding such as MessagePack can be negotiated later via a query parameter.
 
@@ -229,7 +259,7 @@ Postgres holds all durable data. Every entity uses a time-ordered ID (UUIDv7 or 
 - `messages (channel_id, id DESC)` is the hot path for history queries.
 - Do not partition `messages` in v1: the (channel_id, id DESC) index is enough at millions of rows. A partitioned table would also need the partition column in its primary key, so revisit it only if the benchmarks show a need.
 - `members (user_id)` supports “which servers am I in” at login.
-- Soft-delete messages (`deleted_at`) so replies and moderation records keep working; purge the content on a schedule.
+- Soft-delete messages (`deleted_at`) so replies keep working, and erase their content in the same step.
 - Permissions are computed in the service from role bitfields plus channel overrides, and cached in Redis per (user, channel) with short TTLs and invalidation on role changes.
 
 ## AI features
@@ -299,6 +329,8 @@ A light theme reuses the same token names with different values.
 - REST responses are cached with TanStack Query; WebSocket events update that cache through reducers, so the UI has one source of truth.
 - The first prototype uses the webview’s own WebSocket. Moving the connection into the Rust core (tokio-tungstenite, events forwarded over Tauri’s event system) is a later step that keeps the session alive across UI reloads.
 - The Rust core also owns token storage in the OS keychain, native notifications, deep links and auto-update.
+- "Keep me signed in on this computer" stores the refresh token in the OS keychain. Without it, the token stays in memory and closing the app signs the user out on that computer. The access token is never saved to disk.
+- Only one copy of the app runs at a time, because two copies would share a refresh token that works only once. Opening it again focuses the existing window. Development builds have a setting that runs a second copy with its own sign-in.
 
 **Memory rules for the webview**
 
@@ -423,14 +455,22 @@ The plan runs 12 weeks in six two-week phases, each ending with a check that som
 
 The chat core is usable by the end of week 6, so benchmarking in weeks 7 and 8 measures a real system, and AI features build on stable ingestion. Weeks 11 and 12 double as a buffer: unfinished must-haves from earlier phases land there before any polish or stretch work starts.
 
-| Phase              | Deliverables                                                                                                                                                               | Exit check                                                                                            |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Foundation         | Auth, Postgres schema and migrations, REST skeleton, gateway that accepts connections, CI, `docker compose` environment                                                    | Register, log in and create a server over REST; a WebSocket connects and heartbeats                   |
-| Real-time chat     | Channels, live messages, presence and typing, server rename and delete, profile editing, closing open WebSockets on logout, Tauri client shell with login and message view | Two clients chat live; killing one connection and resuming loses no messages                          |
-| Community features | History pagination, roles and permissions, DMs, read state. Stretch: reactions, attachments                                                                                | A 10,000-message channel scrolls smoothly; a user without permission is blocked on every route        |
-| Benchmarks         | Load-test crate, basic metrics, one round of tuning from the first results, `BENCHMARKS.md`                                                                                | Published latency and connection numbers with hardware and commands                                   |
-| AI pipeline        | Event stream, Postgres full-text search, embedding worker, semantic search, catch-up summaries, opt-in settings, reconciliation job for missed events                      | Search finds the right message by meaning; a summary of a test channel is accurate and cites messages |
-| Buffer and polish  | Unfinished must-haves, UI polish, README, architecture write-up, demo video. Stretch: moderation queue, ask-the-channel assistant                                          | A new developer can clone, run and try every feature from the README                                  |
+| Phase              | Deliverables                                                                                                                                                                                                            | Exit check                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Foundation         | Auth, Postgres schema and migrations, REST skeleton, gateway that accepts connections, CI, `docker compose` environment                                                                                                 | Register, log in and create a server over REST; a WebSocket connects and heartbeats                   |
+| Real-time chat     | Login and register screens, invites, channels, live messages (send, edit, delete, reply), message history route, resume, typing, presence, closing open WebSockets on logout, server rename and delete, profile editing | Two clients chat live; killing one connection and resuming loses no messages                          |
+| Community features | Scrolling back through history, roles and permissions, channel categories, listing and revoking invites, mentions, DMs, read state. Stretch: reactions, attachments                                                     | A 10,000-message channel scrolls smoothly; a user without permission is blocked on every route        |
+| Benchmarks         | Load-test crate, basic metrics, one round of tuning from the first results, `BENCHMARKS.md`                                                                                                                             | Published latency and connection numbers with hardware and commands                                   |
+| AI pipeline        | Event stream, Postgres full-text search, embedding worker, semantic search, catch-up summaries, opt-in settings, reconciliation job for missed events                                                                   | Search finds the right message by meaning; a summary of a test channel is accurate and cites messages |
+| Buffer and polish  | Unfinished must-haves, UI polish, README, architecture write-up, demo video. Stretch: moderation queue, ask-the-channel assistant                                                                                       | A new developer can clone, run and try every feature from the README                                  |
+
+**Real-time chat build order.** If time runs out, the last group moves to the buffer weeks first.
+
+1. Login and register screens, invites, channels, live messages and resume.
+2. Typing, presence and closing open WebSockets on logout.
+3. Leaving a server, server rename and delete, and profile editing.
+
+**Real-time chat exit check.** A test in CI cuts one of two chatting clients while messages keep arriving, resumes it, and checks that every message arrives once and in order. A second test covers a failed resume and its refetch. The demo does the same with two app windows.
 
 ## Team and working agreement
 
@@ -461,7 +501,6 @@ Never cut: auth, real-time messaging with resume, permissions, search, summaries
 **Open questions**
 
 - Start date.
-- How does someone reset a forgotten password? The login board has a link for it, but nothing sends email yet. Until this is settled, the login screen leaves the link out.
 - Default AI provider: hosted API, local model, or both behind a config switch?
 - Where will the demo run: a single VPS, or only locally with Docker Compose?
 - Is the Tauri choice final after a one-weekend UI prototype, or does a Slint prototype run alongside it?
