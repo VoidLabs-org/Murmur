@@ -4,4 +4,5 @@
 *.icns binary
 Cargo.lock linguist-generated
 pnpm-lock.yaml linguist-generated
+.sqlx/** linguist-generated
 packages/protocol-ts/src/** linguist-generated

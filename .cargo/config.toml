@@ -4,7 +4,14 @@
 TS_RS_EXPORT_DIR = { value = "target/protocol-ts", relative = true }
 # Our 64-bit integers travel as JSON numbers, which `JSON.parse` never turns into a `bigint`.
 TS_RS_LARGE_INT = "number"
+# Queries are checked against the saved metadata in .sqlx, so building needs no database.
+# `just prepare` updates it.
+SQLX_OFFLINE = "true"
 # Local development services from docker-compose.yml, for `cargo run` and `cargo test`. A value from
 # the environment wins, and `just` also reads .env.
 DATABASE_URL = "postgres://murmur:murmur@127.0.0.1:5433/murmur"
 REDIS_URL = "redis://127.0.0.1:6379"
+# Signs access tokens. A development value only.
+JWT_SECRET = "murmur-development-secret-do-not-deploy"
+# The JWT library's crypto needs the NASM assembler on Windows. This uses the copy built in advance.
+AWS_LC_SYS_PREBUILT_NASM = "1"

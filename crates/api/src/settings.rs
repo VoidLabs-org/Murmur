@@ -1,10 +1,13 @@
 use std::time::Duration;
 
 use murmur_common::config::RedisSettings;
+use murmur_protocol::Secret;
 
 /// Timings and limits, passed in at startup so that tests can shorten them.
 #[derive(Debug, Clone)]
 pub struct Settings {
+    /// Signs access tokens. The gateway must have the same one.
+    pub signing_secret: Secret,
     pub redis: RedisSettings,
     pub access_token_lifetime: Duration,
     /// Counted from the session's last refresh.
@@ -17,8 +20,9 @@ pub struct Settings {
 
 impl Settings {
     /// The default timings and limits.
-    pub fn new(redis: RedisSettings) -> Self {
+    pub fn new(signing_secret: Secret, redis: RedisSettings) -> Self {
         Self {
+            signing_secret,
             redis,
             access_token_lifetime: Duration::from_mins(15),
             session_lifetime: Duration::from_hours(30 * 24),

@@ -13,5 +13,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+murmur-protocol.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
+uuid.workspace = true

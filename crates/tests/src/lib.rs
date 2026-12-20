@@ -17,6 +17,7 @@ use std::{env, future::pending, time::Duration};
 use axum::Router;
 use murmur_common::{config::RedisSettings, http::serve_until};
 use murmur_db::PgPool;
+use murmur_protocol::Secret;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
@@ -36,10 +37,11 @@ impl Setup {
                 .into(),
             key_prefix: format!("test:{}:", Uuid::new_v4()),
         };
+        let signing_secret = Secret::from("a-signing-secret-that-only-tests-use");
         Self {
             db,
-            api: murmur_api::Settings::new(redis),
-            gateway: murmur_gateway::Settings::default(),
+            api: murmur_api::Settings::new(signing_secret.clone(), redis),
+            gateway: murmur_gateway::Settings::new(signing_secret),
         }
     }
 

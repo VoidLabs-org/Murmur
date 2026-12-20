@@ -17,10 +17,11 @@ murmur-api.workspace = true
 murmur-common.workspace = true
 murmur-db.workspace = true
 murmur-gateway.workspace = true
+murmur-protocol.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-murmur-protocol.workspace = true
 sqlx.workspace = true
+tracing-subscriber.workspace = true

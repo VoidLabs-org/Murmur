@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+murmur-auth.workspace = true
 murmur-common.workspace = true
 murmur-db.workspace = true
 murmur-protocol.workspace = true

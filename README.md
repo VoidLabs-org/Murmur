@@ -66,13 +66,20 @@ To change addresses or log levels, copy `.env.example` to `.env`. If you move th
 
 ## Commands
 
-| Command                 | What it does                                                                                                     |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `just dev`              | Run the API, gateway and desktop app                                                                             |
-| `just up` / `just down` | Start or stop the local services                                                                                 |
-| `just gen-types`        | Regenerate the TypeScript types after changing `crates/protocol`                                                 |
-| `just fmt`              | Format everything                                                                                                |
-| `just check`            | Run what CI runs, except the Windows app build. Needs [cargo-deny](https://embarkstudios.github.io/cargo-deny/). |
+| Command                 | What it does                                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `just dev`              | Run the API, gateway and desktop app                                                                                          |
+| `just up` / `just down` | Start or stop the local services                                                                                              |
+| `just gen-types`        | Regenerate the TypeScript types after changing `crates/protocol`                                                              |
+| `just prepare`          | Save the metadata of the SQL queries after changing one. Needs sqlx-cli, see below.                                           |
+| `just fmt`              | Format everything                                                                                                             |
+| `just check`            | Run what CI runs, except the Windows app build. Needs [cargo-deny](https://embarkstudios.github.io/cargo-deny/) and sqlx-cli. |
+
+`just prepare` and `just check` need sqlx-cli:
+
+```sh
+cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
+```
 
 ## Tests
 

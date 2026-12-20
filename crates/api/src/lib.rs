@@ -1,12 +1,17 @@
 //! REST service.
 
+mod auth;
 mod settings;
+mod users;
+
+use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    http::{HeaderValue, Method},
-    routing::get,
+    http::{HeaderValue, Method, header},
+    routing::{get, post},
 };
+use murmur_auth::Auth;
 use murmur_common::http::with_json_errors;
 use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
@@ -21,19 +26,45 @@ const CLIENT_ORIGINS: [HeaderValue; 3] = [
     HeaderValue::from_static("http://localhost:1420"),
 ];
 
-/// Applies pending migrations, then returns the routes to serve.
-///
-/// No route uses the settings yet.
-pub async fn app(db: PgPool, _settings: Settings) -> anyhow::Result<Router> {
-    murmur_db::migrate(&db).await?;
-    Ok(router())
+/// What every route can use.
+#[derive(Clone)]
+struct AppState {
+    db: PgPool,
+    auth: Arc<Auth>,
 }
 
-fn router() -> Router {
+impl AppState {
+    fn new(db: PgPool, settings: &Settings) -> anyhow::Result<Self> {
+        let auth = Auth::new(
+            db.clone(),
+            &settings.signing_secret,
+            settings.access_token_lifetime,
+            settings.session_lifetime,
+        )?;
+        Ok(Self {
+            db,
+            auth: Arc::new(auth),
+        })
+    }
+}
+
+/// Applies pending migrations, then returns the routes to serve.
+pub async fn app(db: PgPool, settings: Settings) -> anyhow::Result<Router> {
+    murmur_db::migrate(&db).await?;
+    Ok(router(AppState::new(db, &settings)?))
+}
+
+fn router(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(CLIENT_ORIGINS)
-        .allow_methods([Method::GET]);
-    with_json_errors(Router::new().route("/health", get(health)))
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+    let routes = Router::new()
+        .route("/health", get(health))
+        .route("/v1/auth/register", post(auth::register))
+        .route("/v1/users/@me", get(users::me))
+        .with_state(state);
+    with_json_errors(routes)
         .layer(cors)
         .layer(TraceLayer::new_for_http())
 }
@@ -50,13 +81,25 @@ async fn health() -> Json<HealthResponse> {
 mod tests {
     use axum::{
         body::{Body, to_bytes},
-        http::{Request, StatusCode, header},
+        http::{Request, StatusCode},
         response::Response,
     };
+    use murmur_common::config::RedisSettings;
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
     use super::*;
+
+    /// The routes, with a database that is never reached.
+    fn router() -> Router {
+        let redis = RedisSettings {
+            url: "redis://unused".into(),
+            key_prefix: String::new(),
+        };
+        let settings = Settings::new("a-signing-secret-that-only-tests-use".into(), redis);
+        let db = PgPool::connect_lazy("postgres://unused").unwrap();
+        super::router(AppState::new(db, &settings).unwrap())
+    }
 
     async fn get_from(path: &str, origin: &str) -> Response {
         let request = Request::get(path)
@@ -117,5 +160,33 @@ mod tests {
                 .headers()
                 .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
         );
+    }
+
+    #[tokio::test]
+    async fn only_the_client_origins_may_send_tokens_and_json() {
+        for (origin, allowed) in [
+            ("http://tauri.localhost", true),
+            ("tauri://localhost", true),
+            ("http://localhost:1420", true),
+            ("https://example.com", false),
+        ] {
+            let request = Request::options("/v1/auth/register")
+                .header(header::ORIGIN, origin)
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .body(Body::empty())
+                .unwrap();
+            let response = router().oneshot(request).await.unwrap();
+            let headers = response.headers();
+            assert_eq!(
+                headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+                allowed,
+                "{origin}"
+            );
+            assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_METHODS], "GET,POST");
+            assert_eq!(
+                headers[header::ACCESS_CONTROL_ALLOW_HEADERS],
+                "authorization,content-type"
+            );
+        }
     }
 }

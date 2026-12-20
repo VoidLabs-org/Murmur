@@ -14,24 +14,30 @@ publish = false
 
 [workspace.dependencies]
 murmur-api = { path = "crates/api" }
+murmur-auth = { path = "crates/auth" }
 murmur-common = { path = "crates/common" }
 murmur-db = { path = "crates/db" }
 murmur-gateway = { path = "crates/gateway" }
 murmur-protocol = { path = "crates/protocol" }
 
 anyhow = "1.0.105"
+argon2 = "0.6.0"
 axum = "0.8.9"
+base64 = "0.23.1"
+getrandom = "0.4.4"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-ring-native-roots"] }
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-ring-native-roots", "uuid"] }
 tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["cors", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
-uuid = { version = "1.29.3", features = ["serde"] }
+uuid = { version = "1.29.3", features = ["serde", "v7"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -40,3 +46,10 @@ unsafe_code = "forbid"
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
+
+# Password hashing is far too slow without optimisation, even for development and tests.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

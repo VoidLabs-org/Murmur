@@ -37,6 +37,21 @@ desktop:
 gen-types:
     node scripts/gen-types.mjs
 
+# A database of its own, so that checking queries never touches local data
+query_db := "postgres://murmur:murmur@127.0.0.1:5433/murmur_queries"
+
+# Save the metadata of the SQL queries after changing one (needs `just up` and sqlx-cli)
+prepare: query-db
+    cargo sqlx prepare --workspace --database-url {{query_db}}
+
+# Fail if the saved query metadata is out of date
+check-queries: query-db
+    cargo sqlx prepare --workspace --check --database-url {{query_db}}
+
+[private]
+query-db:
+    cargo sqlx database reset -y --source migrations --database-url {{query_db}}
+
 # Format everything
 fmt:
     cargo fmt --all
@@ -60,5 +75,5 @@ deny:
     cargo deny check
 
 # Everything CI checks, except the installer build
-check: lint test deny
+check: lint check-queries test deny
     node scripts/gen-types.mjs --check
