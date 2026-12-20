@@ -1,0 +1,319 @@
+use std::time::Duration;
+
+use murmur_protocol::{AuthResponse, CurrentUser, ErrorCode, ErrorResponse, RegisterRequest};
+use murmur_tests::{Murmur, Setup};
+use reqwest::{Response, StatusCode, header};
+use sqlx::PgPool;
+use tokio::time::sleep;
+
+fn ada() -> RegisterRequest {
+    RegisterRequest {
+        username: "Ada.L".to_owned(),
+        display_name: "Ada".to_owned(),
+        email: "Ada@example.com".to_owned(),
+        password: "correct horse battery".into(),
+    }
+}
+
+fn grace() -> RegisterRequest {
+    RegisterRequest {
+        username: "grace".to_owned(),
+        display_name: "Grace".to_owned(),
+        email: "grace@example.com".to_owned(),
+        password: "correct horse battery".into(),
+    }
+}
+
+async fn register(murmur: &Murmur, request: &RegisterRequest) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/register", murmur.api))
+        .json(request)
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+async fn register_ok(murmur: &Murmur, request: &RegisterRequest) -> AuthResponse {
+    let response = register(murmur, request).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.expect("an account and its tokens")
+}
+
+async fn me(murmur: &Murmur, authorization: Option<&str>) -> Response {
+    let mut request = murmur
+        .http
+        .get(format!("http://{}/v1/users/@me", murmur.api));
+    if let Some(value) = authorization {
+        request = request.header(header::AUTHORIZATION, value);
+    }
+    request.send().await.expect("the API should answer")
+}
+
+async fn assert_error(response: Response, status: StatusCode, code: ErrorCode) {
+    assert_eq!(response.status(), status);
+    let error: ErrorResponse = response.json().await.expect("the shared error shape");
+    assert_eq!(error.code, code);
+}
+
+#[sqlx::test(migrations = false)]
+async fn registering_logs_the_user_in(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+
+    let ada = register_ok(&murmur, &ada()).await;
+    assert_eq!(ada.user.username, "Ada.L");
+    assert_eq!(ada.user.display_name, "Ada");
+    assert_eq!(ada.user.email, "Ada@example.com");
+    assert!(!ada.refresh_token.expose().is_empty());
+
+    let token = ada.access_token.expose();
+    let response = me(&murmur, Some(&format!("Bearer {token}"))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let current: CurrentUser = response.json().await.unwrap();
+    assert_eq!(current, ada.user);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_missing_or_invalid_access_token_is_refused(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let token = ada.access_token.expose();
+    let (unsigned, signature) = token.rsplit_once('.').unwrap();
+    let first = if signature.starts_with('A') { 'B' } else { 'A' };
+
+    for authorization in [
+        None,
+        Some("Bearer".to_owned()),
+        Some("Bearer nonsense".to_owned()),
+        Some(format!("Basic {token}")),
+        Some(format!("Bearer {unsigned}.")),
+        Some(format!("Bearer {unsigned}.{first}{}", &signature[1..])),
+        Some(format!("Bearer {}", ada.refresh_token.expose())),
+    ] {
+        let response = me(&murmur, authorization.as_deref()).await;
+        assert_error(response, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_expired_access_token_is_refused(db: PgPool) {
+    let mut setup = Setup::new(db);
+    setup.api.access_token_lifetime = Duration::ZERO;
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+
+    // Expiry is stored in whole seconds, so this always passes it.
+    sleep(Duration::from_millis(1100)).await;
+    let token = ada.access_token.expose();
+    let response = me(&murmur, Some(&format!("Bearer {token}"))).await;
+    assert_error(response, StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_taken_email_or_username_is_refused_whatever_its_capitals(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    register_ok(&murmur, &ada()).await;
+
+    for email in ["Ada@example.com", "aDA@EXAMPLE.com"] {
+        let request = RegisterRequest {
+            email: email.to_owned(),
+            ..grace()
+        };
+        let response = register(&murmur, &request).await;
+        assert_error(response, StatusCode::CONFLICT, ErrorCode::EmailTaken).await;
+    }
+    for username in ["Ada.L", "aDA.l"] {
+        let request = RegisterRequest {
+            username: username.to_owned(),
+            ..grace()
+        };
+        let response = register(&murmur, &request).await;
+        assert_error(response, StatusCode::CONFLICT, ErrorCode::UsernameTaken).await;
+    }
+
+    // The refused attempts left nothing behind.
+    register_ok(&murmur, &grace()).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn simultaneous_registrations_create_one_account(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+
+    let same_email = RegisterRequest {
+        email: "ada@EXAMPLE.com".to_owned(),
+        ..grace()
+    };
+    assert_one_created(&murmur, &ada(), &same_email, ErrorCode::EmailTaken).await;
+
+    let linus = RegisterRequest {
+        username: "linus".to_owned(),
+        email: "linus@example.com".to_owned(),
+        ..grace()
+    };
+    let same_username = RegisterRequest {
+        username: "LINUS".to_owned(),
+        email: "other@example.com".to_owned(),
+        ..grace()
+    };
+    assert_one_created(&murmur, &linus, &same_username, ErrorCode::UsernameTaken).await;
+}
+
+async fn assert_one_created(
+    murmur: &Murmur,
+    first: &RegisterRequest,
+    second: &RegisterRequest,
+    code: ErrorCode,
+) {
+    let (first, second) = tokio::join!(register(murmur, first), register(murmur, second));
+    let (created, refused) = if first.status() == StatusCode::CREATED {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_error(refused, StatusCode::CONFLICT, code).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_users_can_have_the_same_display_name(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    register_ok(&murmur, &ada()).await;
+
+    let request = RegisterRequest {
+        display_name: "Ada".to_owned(),
+        ..grace()
+    };
+    let grace = register_ok(&murmur, &request).await;
+    assert_eq!(grace.user.display_name, "Ada");
+}
+
+#[sqlx::test(migrations = false)]
+async fn every_invalid_field_is_reported_at_once(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let request = RegisterRequest {
+        username: String::new(),
+        display_name: "  ".to_owned(),
+        email: "ada".to_owned(),
+        password: "short".into(),
+    };
+
+    let response = register(&murmur, &request).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let error: ErrorResponse = response.json().await.unwrap();
+    assert_eq!(error.code, ErrorCode::ValidationFailed);
+    let fields: Vec<_> = error.details.keys().collect();
+    assert_eq!(fields, ["display_name", "email", "password", "username"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_field_follows_its_limits(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let email = |length: usize| format!("{}@example.com", "a".repeat(length - 12));
+    let cases = [
+        ("username", "ab".to_owned(), false),
+        ("username", "abc".to_owned(), true),
+        ("username", "a".repeat(32), true),
+        ("username", "a".repeat(33), false),
+        ("username", "A_b.9".to_owned(), true),
+        ("username", "a-b-c".to_owned(), false),
+        ("username", " abc".to_owned(), false),
+        ("username", "a\0bc".to_owned(), false),
+        // The first letter is Cyrillic.
+        ("username", "\u{430}da".to_owned(), false),
+        ("display_name", "   ".to_owned(), false),
+        ("display_name", "A".to_owned(), true),
+        ("display_name", "\u{e9}".repeat(32), true),
+        ("display_name", "\u{e9}".repeat(33), false),
+        ("display_name", format!("  {}  ", "a".repeat(32)), true),
+        ("display_name", "a\0b".to_owned(), false),
+        ("email", email(254), true),
+        ("email", email(255), false),
+        ("email", "@example.com".to_owned(), false),
+        ("email", "ada@".to_owned(), false),
+        ("email", "a@b@example.com".to_owned(), false),
+        ("email", "a da@example.com".to_owned(), false),
+        ("email", "a\0da@example.com".to_owned(), false),
+        ("password", "a".repeat(9), false),
+        ("password", "a".repeat(10), true),
+        ("password", "\u{e9}".repeat(128), true),
+        ("password", "\u{e9}".repeat(129), false),
+        // Trimming it would make it too short.
+        ("password", format!(" {} ", "a".repeat(8)), true),
+        ("password", "a long passphrase with spaces".to_owned(), true),
+    ];
+
+    for (index, (field, value, valid)) in cases.into_iter().enumerate() {
+        let mut request = RegisterRequest {
+            username: format!("user{index}"),
+            email: format!("user{index}@example.com"),
+            ..ada()
+        };
+        match field {
+            "username" => request.username = value.clone(),
+            "display_name" => request.display_name = value.clone(),
+            "email" => request.email = value.clone(),
+            _ => request.password = value.as_str().into(),
+        }
+        let response = register(&murmur, &request).await;
+        if valid {
+            assert_eq!(response.status(), StatusCode::CREATED, "{field} {value:?}");
+        } else {
+            assert_eq!(
+                response.status(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{field} {value:?}"
+            );
+            let error: ErrorResponse = response.json().await.unwrap();
+            let fields: Vec<_> = error.details.keys().collect();
+            assert_eq!(fields, [field], "{value:?}");
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn display_name_and_email_are_trimmed(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let spaced = RegisterRequest {
+        display_name: " Ada ".to_owned(),
+        email: " Ada@example.com ".to_owned(),
+        ..ada()
+    };
+    let user = register_ok(&murmur, &spaced).await.user;
+    assert_eq!(user.display_name, "Ada");
+    assert_eq!(user.email, "Ada@example.com");
+
+    let same_email = RegisterRequest {
+        email: "  ada@example.com".to_owned(),
+        ..grace()
+    };
+    let response = register(&murmur, &same_email).await;
+    assert_error(response, StatusCode::CONFLICT, ErrorCode::EmailTaken).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_unreadable_body_uses_the_error_shape(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let json = "application/json";
+    let too_large = "a".repeat(3 * 1024 * 1024);
+
+    for (content_type, body, status) in [
+        (json, "{", StatusCode::BAD_REQUEST),
+        (
+            json,
+            r#"{"username":"ada"}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("text/plain", "{}", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (json, &too_large, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let response = murmur
+            .http
+            .post(format!("http://{}/v1/auth/register", murmur.api))
+            .header(header::CONTENT_TYPE, content_type)
+            .body(body.to_owned())
+            .send()
+            .await
+            .unwrap();
+        assert_error(response, status, ErrorCode::ValidationFailed).await;
+    }
+}

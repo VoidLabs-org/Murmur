@@ -22,6 +22,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: docker compose up -d --wait postgres redis
+      # rust-cache keeps the installed tool, so later runs skip this build.
+      - run: cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
+      - name: Check the saved query metadata
+        env:
+          DATABASE_URL: postgres://murmur:murmur@127.0.0.1:5433/murmur_queries
+        run: |
+          cargo sqlx database reset -y --source migrations
+          cargo sqlx prepare --workspace --check
       # Every network test starts with an empty database and runs all migrations on it.
       - run: cargo test
 
@@ -71,7 +79,7 @@ jobs:
         run: |
           files=$(git diff --name-only --no-renames HEAD^1 HEAD)
           if [ "$GITHUB_EVENT_NAME" != pull_request ] ||
-            grep -qvE '^(crates/|migrations/|docs/|[^/]+\.md$|docker-compose\.yml$|deny\.toml$|justfile$)' <<< "$files"; then
+            grep -qvE '^(crates/|\.sqlx/|migrations/|docs/|[^/]+\.md$|docker-compose\.yml$|deny\.toml$|justfile$)' <<< "$files"; then
             echo desktop=true >> "$GITHUB_OUTPUT"
           fi
 

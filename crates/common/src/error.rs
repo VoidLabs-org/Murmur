@@ -41,6 +41,37 @@ impl ApiError {
             "This resource does not support that HTTP method.",
         )
     }
+
+    /// `details` maps each invalid field to its message.
+    pub fn validation_failed(details: BTreeMap<String, String>) -> Self {
+        let mut error = Self::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            ErrorCode::ValidationFailed,
+            "Some fields are not valid.",
+        );
+        error.body.details = details;
+        error
+    }
+
+    pub fn unauthorized() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "Log in to continue.",
+        )
+    }
+}
+
+/// Logs an unexpected failure and hides its cause from the client.
+impl<E: Into<anyhow::Error>> From<E> for ApiError {
+    fn from(error: E) -> Self {
+        tracing::error!("request failed: {:#}", error.into());
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "Something went wrong on our side.",
+        )
+    }
 }
 
 impl IntoResponse for ApiError {

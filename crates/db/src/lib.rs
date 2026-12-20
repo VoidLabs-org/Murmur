@@ -9,6 +9,9 @@ use sqlx::{
 };
 use tokio::time::timeout;
 
+pub mod sessions;
+pub mod users;
+
 pub use sqlx::PgPool;
 
 /// How long Postgres may take to accept the first connection.

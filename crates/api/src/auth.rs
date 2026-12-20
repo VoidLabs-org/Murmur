@@ -1,0 +1,54 @@
+use axum::{
+    Json,
+    extract::{FromRequestParts, State},
+    http::{HeaderMap, StatusCode, header, request::Parts},
+};
+use murmur_auth::{AccessClaims, NewAccount};
+use murmur_common::error::ApiError;
+use murmur_db::users::CreateUserError;
+use murmur_protocol::{AuthResponse, ErrorCode, RegisterRequest};
+
+use crate::{AppState, json::JsonBody};
+
+/// Who sent the request. A route that takes this refuses requests without a valid access token.
+pub struct Authenticated(pub AccessClaims);
+
+impl FromRequestParts<AppState> for Authenticated {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok()?.split_once(' '))
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+            .and_then(|(_, token)| state.auth.check_access_token(token))
+            .map(Self)
+            .ok_or_else(ApiError::unauthorized)
+    }
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    JsonBody(request): JsonBody<RegisterRequest>,
+) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
+    let account = NewAccount::parse(request).map_err(ApiError::validation_failed)?;
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok());
+    match state.auth.register(account, user_agent).await {
+        Ok(response) => Ok((StatusCode::CREATED, Json(response))),
+        Err(CreateUserError::EmailTaken) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            ErrorCode::EmailTaken,
+            "This email already has an account.",
+        )),
+        Err(CreateUserError::UsernameTaken) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            ErrorCode::UsernameTaken,
+            "This username is taken.",
+        )),
+        Err(CreateUserError::Other(error)) => Err(error.into()),
+    }
+}
