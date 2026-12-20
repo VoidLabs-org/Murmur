@@ -169,7 +169,7 @@ The REST API is versioned under `/v1`, speaks JSON and covers everything that is
 
 ## WebSocket protocol
 
-The client opens one WebSocket per session, authenticates once and then receives every live event for the servers it belongs to. Every frame is a JSON envelope: `{ "op": "<name>", "seq": 42, "d": { ... } }`, where `seq` is a per-session counter the client uses to resume. It counts the events of a gateway session, starting with `READY` at 1. It is null on every client frame and on `HELLO`, `INVALID_SESSION` and `HEARTBEAT_ACK`, which are never replayed.
+The client opens one WebSocket per session, authenticates once and then receives every live event for the servers it belongs to. Every frame is a JSON envelope: `{ "op": "<name>", "seq": 42, "d": { ... } }`, where `seq` is a per-session counter the client uses to resume. It counts the events of a gateway session, starting with `READY` at 1. It is null on every client frame and on `HELLO`, `INVALID_SESSION`, `HEARTBEAT_ACK` and `TYPING_START`, which are never replayed. `TYPING_START` is out of date within seconds and would fill the buffer.
 
 **Connection lifecycle**
 
@@ -187,7 +187,7 @@ The client opens one WebSocket per session, authenticates once and then receives
 | `RESUME`          | token, session ID, last `seq` | Replay missed events after a drop |
 | `HEARTBEAT`       | last `seq`                    | Keep-alive                        |
 | `TYPING`          | channel ID                    | Show a typing indicator           |
-| `PRESENCE_UPDATE` | status                        | Set online or idle                |
+| `PRESENCE_UPDATE` | presence                      | Set online or idle                |
 
 **Server to client events**
 
@@ -202,6 +202,7 @@ The client opens one WebSocket per session, authenticates once and then receives
 | `SERVER_DELETE`                                      | A server is deleted, or the user leaves it         |
 | `CHANNEL_CREATE`, `CHANNEL_UPDATE`, `CHANNEL_DELETE` | Channel structure changes                          |
 | `MEMBER_JOIN`, `MEMBER_LEAVE`, `MEMBER_UPDATE`       | Membership, roles or a display name changes        |
+| `USER_UPDATE`                                        | The user changes their own profile                 |
 | `READ_STATE_UPDATE`                                  | The user’s read position changes on another device |
 | `AI_RESULT`                                          | A requested summary or answer is ready (Phase 3)   |
 

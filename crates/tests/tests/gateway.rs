@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use murmur_protocol::{
-    Channel, ChannelType, ClientOp, CloseCode, CurrentUser, ErrorCode, GatewayFrame, GatewayOp,
-    Secret, ServerWithChannels,
+    ActivePresence, Channel, ChannelType, ClientOp, CloseCode, CurrentUser, ErrorCode,
+    GatewayFrame, GatewayOp, Secret, ServerWithChannels,
 };
 use murmur_tests::{
     GatewayClient, Murmur, Setup, ada, assert_error, assert_refresh_refused, create_server_ok,
@@ -74,6 +74,18 @@ async fn assert_heartbeat_acknowledged(client: &mut GatewayClient) {
         op: GatewayOp::HeartbeatAck {},
     };
     assert_eq!(client.receive().await, ack);
+}
+
+fn typing() -> ClientOp {
+    ClientOp::Typing {
+        channel_id: Uuid::nil(),
+    }
+}
+
+fn idle() -> ClientOp {
+    ClientOp::PresenceUpdate {
+        presence: ActivePresence::Idle,
+    }
 }
 
 fn invalid_session() -> GatewayFrame {
@@ -181,13 +193,36 @@ async fn a_failed_resume_does_not_extend_the_time_to_identify(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_heartbeat_before_identifying_closes_the_connection(db: PgPool) {
+async fn a_frame_that_needs_a_gateway_session_closes_the_connection(db: PgPool) {
     let murmur = Setup::new(db).start().await;
+
+    for op in [ClientOp::Heartbeat { last_seq: 0 }, typing(), idle()] {
+        let mut client = connect(&murmur).await;
+        client.send(op).await;
+        client.assert_closed(CloseCode::NotIdentified).await;
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn typing_and_presence_do_not_replace_heartbeats(db: PgPool) {
+    let mut setup = Setup::new(db);
+    setup.gateway.heartbeat_timeout = Duration::from_secs(1);
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
     let mut client = connect(&murmur).await;
+    identify_ok(&mut client, &ada.access_token).await;
+    let identified = Instant::now();
 
-    client.send(ClientOp::Heartbeat { last_seq: 0 }).await;
+    client.send(typing()).await;
+    client.send(idle()).await;
+    assert_heartbeat_acknowledged(&mut client).await;
 
-    client.assert_closed(CloseCode::NotIdentified).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    client.send(typing()).await;
+    client.assert_closed(CloseCode::HeartbeatTimeout).await;
+
+    // A deadline that restarted would pass after 1.6 seconds.
+    assert!(identified.elapsed() < Duration::from_millis(1500));
 }
 
 #[sqlx::test(migrations = false)]
@@ -325,6 +360,7 @@ async fn ready_lists_every_channel_of_each_server(db: PgPool) {
         id: Uuid::now_v7(),
         kind: ChannelType::Text,
         name: "random".to_owned(),
+        topic: String::new(),
     };
     sqlx::query("INSERT INTO channels (id, server_id, type, name) VALUES ($1, $2, 'text', $3)")
         .bind(random.id)

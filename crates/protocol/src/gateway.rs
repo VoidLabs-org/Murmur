@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::{CurrentUser, Secret, ServerWithChannels};
+use crate::{
+    Channel, CurrentUser, Member, Message, Presence, Secret, Server, ServerWithChannels, User,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
@@ -33,13 +35,28 @@ pub enum ClientOp {
     Heartbeat {
         last_seq: u64,
     },
+    Typing {
+        channel_id: Uuid,
+    },
+    PresenceUpdate {
+        presence: ActivePresence,
+    },
+}
+
+/// What a client can say about its user. Only the gateway decides that someone is offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "index.ts")]
+pub enum ActivePresence {
+    Online,
+    Idle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct GatewayFrame {
     /// Counts the events of a gateway session, starting with `READY` at 1. Null on `HELLO`,
-    /// `INVALID_SESSION` and `HEARTBEAT_ACK`, which a resume never replays.
+    /// `INVALID_SESSION`, `HEARTBEAT_ACK` and `TYPING_START`, which a resume never replays.
     pub seq: Option<u64>,
     #[serde(flatten)]
     pub op: GatewayOp,
@@ -60,6 +77,56 @@ pub enum GatewayOp {
     /// The gateway session cannot be resumed. Identify again on the same connection.
     InvalidSession {},
     HeartbeatAck {},
+    MessageCreate(Message),
+    /// The message was edited. This is all of it, not only what changed.
+    MessageUpdate(Message),
+    MessageDelete {
+        channel_id: Uuid,
+        message_id: Uuid,
+    },
+    TypingStart {
+        channel_id: Uuid,
+        user: User,
+    },
+    /// Sent once per user, however many servers they share with the receiver.
+    PresenceUpdate {
+        user_id: Uuid,
+        presence: Presence,
+    },
+    /// The user created or joined this server.
+    ServerCreate(ServerWithChannels),
+    ServerUpdate(Server),
+    /// The server was deleted, or the user left it.
+    ServerDelete {
+        server_id: Uuid,
+    },
+    ChannelCreate {
+        server_id: Uuid,
+        channel: Channel,
+    },
+    ChannelUpdate {
+        server_id: Uuid,
+        channel: Channel,
+    },
+    ChannelDelete {
+        server_id: Uuid,
+        channel_id: Uuid,
+    },
+    MemberJoin {
+        server_id: Uuid,
+        member: Member,
+    },
+    MemberLeave {
+        server_id: Uuid,
+        user_id: Uuid,
+    },
+    /// The member's display name changed. Presence has its own event.
+    MemberUpdate {
+        server_id: Uuid,
+        user: User,
+    },
+    /// The user changed their own profile, perhaps on another computer.
+    UserUpdate(CurrentUser),
 }
 
 /// Why the gateway closed the connection. Codes are stable: never renumber or reuse one.
@@ -75,6 +142,10 @@ pub enum CloseCode {
     BadToken = 4002,
     AlreadyIdentified = 4003,
     HeartbeatTimeout = 4004,
+    /// The session ended, for example because the user logged out of it.
+    SessionEnded = 4005,
+    /// Too many events were waiting to be sent to this client.
+    TooSlow = 4006,
 }
 
 impl From<CloseCode> for u16 {
