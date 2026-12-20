@@ -75,6 +75,7 @@ pub async fn create(
         id: Uuid::now_v7(),
         kind: ChannelType::Text,
         name: "general".to_owned(),
+        topic: String::new(),
     };
 
     sqlx::query!(
@@ -220,7 +221,13 @@ pub async fn list_with_channels_for_member(
             servers.last_mut(),
         ) {
             let kind = parse_channel_type(&kind)?;
-            server.channels.push(Channel { id, kind, name });
+            server.channels.push(Channel {
+                id,
+                kind,
+                name,
+                // Topics are not saved yet.
+                topic: String::new(),
+            });
         }
     }
     Ok(servers)

@@ -140,7 +140,11 @@ async fn greet(socket: &mut WebSocket, heartbeat_interval: Duration) -> Result<S
             ClientOp::Identify { token } => return Ok(token),
             // No gateway session outlives its connection yet.
             ClientOp::Resume { .. } => send(socket, None, GatewayOp::InvalidSession {}).await?,
-            ClientOp::Heartbeat { .. } => return Err(End::Close(CloseCode::NotIdentified)),
+            ClientOp::Heartbeat { .. }
+            | ClientOp::Typing { .. }
+            | ClientOp::PresenceUpdate { .. } => {
+                return Err(End::Close(CloseCode::NotIdentified));
+            }
         }
     }
 }
@@ -168,11 +172,17 @@ async fn prepare_ready(state: &AppState, token: &Secret) -> Result<GatewayOp, En
 
 /// Waits for the next heartbeat and acknowledges it.
 async fn answer_heartbeat(socket: &mut WebSocket) -> Result<(), End> {
-    match receive(socket).await? {
-        ClientOp::Heartbeat { .. } => send(socket, None, GatewayOp::HeartbeatAck {}).await,
-        // Both start a gateway session, and this connection already has one.
-        ClientOp::Identify { .. } | ClientOp::Resume { .. } => {
-            Err(End::Close(CloseCode::AlreadyIdentified))
+    loop {
+        match receive(socket).await? {
+            ClientOp::Heartbeat { .. } => {
+                return send(socket, None, GatewayOp::HeartbeatAck {}).await;
+            }
+            // Nobody is told about these yet. They do not count as a heartbeat.
+            ClientOp::Typing { .. } | ClientOp::PresenceUpdate { .. } => {}
+            // Both start a gateway session, and this connection already has one.
+            ClientOp::Identify { .. } | ClientOp::Resume { .. } => {
+                return Err(End::Close(CloseCode::AlreadyIdentified));
+            }
         }
     }
 }

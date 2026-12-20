@@ -3,8 +3,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// A password or token: a plain string in JSON. In Rust, `Debug` hides it so that logging a
-/// request or frame cannot leak it.
+/// A password, token or invite code: a plain string in JSON. In Rust, `Debug` hides it so that
+/// logging a request or frame cannot leak it.
 ///
 /// `==` is not constant-time, so never use it to check a credential.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

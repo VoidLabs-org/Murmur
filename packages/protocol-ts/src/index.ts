@@ -3,14 +3,28 @@
 /**
  * Why the gateway closed the connection. Codes are stable: never renumber or reuse one.
  */
-export enum CloseCode { "BadFrame" = 4000, "NotIdentified" = 4001, "BadToken" = 4002, "AlreadyIdentified" = 4003, "HeartbeatTimeout" = 4004 }
+export enum CloseCode { "BadFrame" = 4000, "NotIdentified" = 4001, "BadToken" = 4002, "AlreadyIdentified" = 4003, "HeartbeatTimeout" = 4004, "SessionEnded" = 4005, "TooSlow" = 4006 }
+
+/**
+ * What a client can say about its user. Only the gateway decides that someone is offline.
+ */
+export type ActivePresence = "online" | "idle";
 
 /**
  * Reply of `POST /v1/auth/register` and `POST /v1/auth/login`.
  */
 export type AuthResponse = { user: CurrentUser, access_token: Secret, refresh_token: Secret, };
 
-export type Channel = { id: string, type: ChannelType, name: string, };
+export type Channel = { id: string, type: ChannelType, name: string, 
+/**
+ * Empty when the channel has no topic.
+ */
+topic: string, };
+
+/**
+ * Every channel of a server, oldest first. It has no pages, because their number is limited.
+ */
+export type ChannelList = { channels: Array<Channel>, };
 
 export type ChannelType = "text";
 
@@ -22,13 +36,25 @@ seq: number | null, } & ({ "op": "IDENTIFY", "d": {
 /**
  * An access token.
  */
-token: Secret, } } | { "op": "RESUME", "d": { token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { last_seq: number, } });
+token: Secret, } } | { "op": "RESUME", "d": { token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { last_seq: number, } } | { "op": "TYPING", "d": { channel_id: string, } } | { "op": "PRESENCE_UPDATE", "d": { presence: ActivePresence, } });
 
 export type ClientOp = { "op": "IDENTIFY", "d": { 
 /**
  * An access token.
  */
-token: Secret, } } | { "op": "RESUME", "d": { token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { last_seq: number, } };
+token: Secret, } } | { "op": "RESUME", "d": { token: Secret, gateway_session_id: string, last_seq: number, } } | { "op": "HEARTBEAT", "d": { last_seq: number, } } | { "op": "TYPING", "d": { channel_id: string, } } | { "op": "PRESENCE_UPDATE", "d": { presence: ActivePresence, } };
+
+export type CreateChannelRequest = { name: string, };
+
+export type CreateInviteRequest = { 
+/**
+ * Seven days when left out.
+ */
+expires_in?: InviteExpiry, 
+/**
+ * 1, 10 or 100. Unlimited when left out.
+ */
+max_uses?: number, };
 
 export type CreateServerRequest = { name: string, };
 
@@ -37,10 +63,12 @@ export type CreateServerRequest = { name: string, };
  */
 export type CurrentUser = { id: string, username: string, display_name: string, email: string, };
 
+export type EditMessageRequest = { content: MessageText, };
+
 /**
  * Says what went wrong in a REST request. Codes are stable: never rename or reuse one.
  */
-export type ErrorCode = "not_found" | "method_not_allowed" | "validation_failed" | "email_taken" | "username_taken" | "invalid_credentials" | "unauthorized" | "server_limit_reached" | "rate_limited" | "internal_error";
+export type ErrorCode = "not_found" | "method_not_allowed" | "validation_failed" | "email_taken" | "username_taken" | "invalid_credentials" | "unauthorized" | "forbidden" | "server_limit_reached" | "server_full" | "invalid_invite" | "owner_cannot_leave" | "channel_name_taken" | "channel_limit_reached" | "rate_limited" | "internal_error";
 
 /**
  * The one JSON shape every REST error uses.
@@ -54,11 +82,11 @@ details: { [key in string]: string }, };
 export type GatewayFrame = { 
 /**
  * Counts the events of a gateway session, starting with `READY` at 1. Null on `HELLO`,
- * `INVALID_SESSION` and `HEARTBEAT_ACK`, which a resume never replays.
+ * `INVALID_SESSION`, `HEARTBEAT_ACK` and `TYPING_START`, which a resume never replays.
  */
-seq: number | null, } & ({ "op": "HELLO", "d": { heartbeat_interval_ms: number, } } | { "op": "READY", "d": { gateway_session_id: string, user: CurrentUser, servers: Array<ServerWithChannels>, } } | { "op": "INVALID_SESSION", "d": Record<symbol, never> } | { "op": "HEARTBEAT_ACK", "d": Record<symbol, never> });
+seq: number | null, } & ({ "op": "HELLO", "d": { heartbeat_interval_ms: number, } } | { "op": "READY", "d": { gateway_session_id: string, user: CurrentUser, servers: Array<ServerWithChannels>, } } | { "op": "INVALID_SESSION", "d": Record<symbol, never> } | { "op": "HEARTBEAT_ACK", "d": Record<symbol, never> } | { "op": "MESSAGE_CREATE", "d": Message } | { "op": "MESSAGE_UPDATE", "d": Message } | { "op": "MESSAGE_DELETE", "d": { channel_id: string, message_id: string, } } | { "op": "TYPING_START", "d": { channel_id: string, user: User, } } | { "op": "PRESENCE_UPDATE", "d": { user_id: string, presence: Presence, } } | { "op": "SERVER_CREATE", "d": ServerWithChannels } | { "op": "SERVER_UPDATE", "d": Server } | { "op": "SERVER_DELETE", "d": { server_id: string, } } | { "op": "CHANNEL_CREATE", "d": { server_id: string, channel: Channel, } } | { "op": "CHANNEL_UPDATE", "d": { server_id: string, channel: Channel, } } | { "op": "CHANNEL_DELETE", "d": { server_id: string, channel_id: string, } } | { "op": "MEMBER_JOIN", "d": { server_id: string, member: Member, } } | { "op": "MEMBER_LEAVE", "d": { server_id: string, user_id: string, } } | { "op": "MEMBER_UPDATE", "d": { server_id: string, user: User, } } | { "op": "USER_UPDATE", "d": CurrentUser });
 
-export type GatewayOp = { "op": "HELLO", "d": { heartbeat_interval_ms: number, } } | { "op": "READY", "d": { gateway_session_id: string, user: CurrentUser, servers: Array<ServerWithChannels>, } } | { "op": "INVALID_SESSION", "d": Record<symbol, never> } | { "op": "HEARTBEAT_ACK", "d": Record<symbol, never> };
+export type GatewayOp = { "op": "HELLO", "d": { heartbeat_interval_ms: number, } } | { "op": "READY", "d": { gateway_session_id: string, user: CurrentUser, servers: Array<ServerWithChannels>, } } | { "op": "INVALID_SESSION", "d": Record<symbol, never> } | { "op": "HEARTBEAT_ACK", "d": Record<symbol, never> } | { "op": "MESSAGE_CREATE", "d": Message } | { "op": "MESSAGE_UPDATE", "d": Message } | { "op": "MESSAGE_DELETE", "d": { channel_id: string, message_id: string, } } | { "op": "TYPING_START", "d": { channel_id: string, user: User, } } | { "op": "PRESENCE_UPDATE", "d": { user_id: string, presence: Presence, } } | { "op": "SERVER_CREATE", "d": ServerWithChannels } | { "op": "SERVER_UPDATE", "d": Server } | { "op": "SERVER_DELETE", "d": { server_id: string, } } | { "op": "CHANNEL_CREATE", "d": { server_id: string, channel: Channel, } } | { "op": "CHANNEL_UPDATE", "d": { server_id: string, channel: Channel, } } | { "op": "CHANNEL_DELETE", "d": { server_id: string, channel_id: string, } } | { "op": "MEMBER_JOIN", "d": { server_id: string, member: Member, } } | { "op": "MEMBER_LEAVE", "d": { server_id: string, user_id: string, } } | { "op": "MEMBER_UPDATE", "d": { server_id: string, user: User, } } | { "op": "USER_UPDATE", "d": CurrentUser };
 
 /**
  * Reply of `GET /health` on every HTTP service.
@@ -71,7 +99,65 @@ service: string, version: string, };
 
 export type HealthStatus = "ok";
 
+export type Invite = { code: Secret, 
+/**
+ * In milliseconds since 1970. Null if it never expires.
+ */
+expires_at_ms: number | null, 
+/**
+ * Null if it can be used any number of times.
+ */
+max_uses: number | null, };
+
+export type InviteExpiry = "one_day" | "seven_days" | "never";
+
 export type LoginRequest = { email: string, password: Secret, };
+
+export type Member = { user: User, presence: Presence, };
+
+/**
+ * One page of a server's members, lowest user ID first. To get the next page, pass the last
+ * member's user ID as `after`.
+ */
+export type MemberList = { members: Array<Member>, };
+
+/**
+ * A message. Its ID is a UUIDv7, which holds the time it was sent.
+ */
+export type Message = { id: string, channel_id: string, 
+/**
+ * The author may have left the server, so do not expect to find them among its members.
+ */
+author: User, content: MessageText, 
+/**
+ * The value the author's client sent, so that it recognises its own message.
+ */
+nonce: string, 
+/**
+ * When it was last edited, in milliseconds since 1970. Null if it never was.
+ */
+edited_at_ms: number | null, 
+/**
+ * Null if this is not a reply.
+ */
+reply_to: ReplyPreview | null, };
+
+/**
+ * One page of a channel's messages, always newest first. Deleted messages are left out.
+ */
+export type MessageList = { messages: Array<Message>, };
+
+/**
+ * What someone wrote in a message: a plain string in JSON. In Rust, `Debug` hides it so that
+ * logging a request or frame cannot leak it.
+ */
+export type MessageText = string;
+
+export type OriginalMessage = { author: User, 
+/**
+ * The start of the text. A long text is cut off.
+ */
+content: MessageText, };
 
 /**
  * Query string of every paginated route.
@@ -90,6 +176,11 @@ after?: string,
  */
 limit?: number, };
 
+/**
+ * It is the same in every server the user belongs to.
+ */
+export type Presence = "online" | "idle" | "offline";
+
 export type RefreshRequest = { refresh_token: Secret, };
 
 /**
@@ -100,18 +191,55 @@ export type RefreshResponse = { access_token: Secret, refresh_token: Secret, };
 export type RegisterRequest = { username: string, display_name: string, email: string, password: Secret, };
 
 /**
- * A password or token: a plain string in JSON. In Rust, `Debug` hides it so that logging a
- * request or frame cannot leak it.
+ * The message that a reply refers to.
+ */
+export type ReplyPreview = { message_id: string, 
+/**
+ * Null once the original was deleted.
+ */
+original: OriginalMessage | null, };
+
+/**
+ * A password, token or invite code: a plain string in JSON. In Rust, `Debug` hides it so that
+ * logging a request or frame cannot leak it.
  *
  * `==` is not constant-time, so never use it to check a credential.
  */
 export type Secret = string;
+
+export type SendMessageRequest = { content: MessageText, 
+/**
+ * A random UUID for each new message. Trying again with the same one never sends it twice.
+ */
+nonce: string, 
+/**
+ * A message in the same channel.
+ */
+reply_to_id?: string, };
 
 export type Server = { id: string, owner_id: string, name: string, };
 
 export type ServerList = { servers: Array<Server>, };
 
 /**
- * A server and its channels, as sent in `READY` and in the reply of `POST /v1/servers`.
+ * A server and all its channels, oldest first.
  */
 export type ServerWithChannels = { channels: Array<Channel>, id: string, owner_id: string, name: string, };
+
+/**
+ * Changes only the fields it has.
+ */
+export type UpdateChannelRequest = { name?: string, 
+/**
+ * An empty string removes the topic.
+ */
+topic?: string, };
+
+export type UpdateServerRequest = { name: string, };
+
+export type UpdateUserRequest = { display_name: string, };
+
+/**
+ * Anyone, as others see them.
+ */
+export type User = { id: string, username: string, display_name: string, };

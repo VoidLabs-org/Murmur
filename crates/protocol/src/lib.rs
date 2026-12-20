@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod gateway;
+mod message_text;
 mod rest;
 mod secret;
 
 pub use gateway::*;
+pub use message_text::MessageText;
 pub use rest::*;
 pub use secret::Secret;
 
@@ -58,7 +60,21 @@ pub enum ErrorCode {
     InvalidCredentials,
     /// The access token or refresh token is missing, invalid, expired or revoked.
     Unauthorized,
+    /// The user can see this, but may not do it. What they cannot see is `not_found` instead.
+    Forbidden,
+    /// The user is a member of as many servers as allowed.
     ServerLimitReached,
+    /// The server already has as many members as allowed.
+    ServerFull,
+    /// The invite code is unknown, expired or used up. It never says which.
+    InvalidInvite,
+    /// The owner can only delete their server, not leave it.
+    OwnerCannotLeave,
+    /// Another channel of the server has this name.
+    ChannelNameTaken,
+    /// The server already has as many channels as allowed.
+    ChannelLimitReached,
+    /// Too many requests. When the wait is known, the `Retry-After` header holds it in seconds.
     RateLimited,
     /// Something failed on our side. The cause is only in the logs.
     InternalError,
