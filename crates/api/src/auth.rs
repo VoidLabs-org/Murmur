@@ -6,7 +6,7 @@ use axum::{
 use murmur_auth::{AccessClaims, NewAccount};
 use murmur_common::error::ApiError;
 use murmur_db::users::CreateUserError;
-use murmur_protocol::{AuthResponse, ErrorCode, RegisterRequest};
+use murmur_protocol::{AuthResponse, ErrorCode, LoginRequest, RegisterRequest};
 
 use crate::{AppState, json::JsonBody};
 
@@ -34,10 +34,7 @@ pub async fn register(
     JsonBody(request): JsonBody<RegisterRequest>,
 ) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
     let account = NewAccount::parse(request).map_err(ApiError::validation_failed)?;
-    let user_agent = headers
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok());
-    match state.auth.register(account, user_agent).await {
+    match state.auth.register(account, user_agent(&headers)).await {
         Ok(response) => Ok((StatusCode::CREATED, Json(response))),
         Err(CreateUserError::EmailTaken) => Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -51,4 +48,23 @@ pub async fn register(
         )),
         Err(CreateUserError::Other(error)) => Err(error.into()),
     }
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    JsonBody(request): JsonBody<LoginRequest>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let response = state.auth.login(request, user_agent(&headers)).await?;
+    response.map(Json).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::InvalidCredentials,
+            "The email or password is wrong.",
+        )
+    })
+}
+
+fn user_agent(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::USER_AGENT)?.to_str().ok()
 }

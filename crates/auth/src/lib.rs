@@ -8,16 +8,17 @@ mod refresh_token;
 use std::time::Duration;
 
 use murmur_db::{
-    PgPool,
+    PgConnection, PgPool,
     sessions::{self, NewSession},
-    users::{self, CreateUserError},
+    users::{self, CreateUserError, Credentials},
 };
-use murmur_protocol::{AuthResponse, CurrentUser, Secret};
+use murmur_protocol::{AuthResponse, CurrentUser, LoginRequest, Secret};
 use uuid::Uuid;
 
 pub use access_token::AccessClaims;
 use access_token::AccessTokens;
 pub use new_account::NewAccount;
+use new_account::{MAX_PASSWORD_LENGTH, is_email};
 use password::PasswordHasher;
 use refresh_token::RefreshToken;
 
@@ -58,17 +59,71 @@ impl Auth {
             display_name: account.display_name,
             email: account.email,
         };
+
+        let mut transaction = self.db.begin().await?;
+        users::create(&mut transaction, &user, &password_hash).await?;
+        let response = self
+            .start_session(&mut transaction, user, user_agent)
+            .await?;
+        transaction.commit().await?;
+        Ok(response)
+    }
+
+    /// Starts another session for an existing user, or returns `None` if the email or password is
+    /// wrong.
+    ///
+    /// Both cases cost one password hash, so the timing does not reveal which emails have accounts.
+    pub async fn login(
+        &self,
+        request: LoginRequest,
+        user_agent: Option<&str>,
+    ) -> anyhow::Result<Option<AuthResponse>> {
+        let LoginRequest { email, password } = request;
+        let email = email.trim();
+        // No account has an invalid email, and Postgres fails on one with a null character.
+        // No account has a longer password either, so never hash one.
+        let can_exist = is_email(email) && password.expose().chars().count() <= MAX_PASSWORD_LENGTH;
+        let credentials = if can_exist {
+            users::find_credentials(&self.db, email).await?
+        } else {
+            None
+        };
+        let Some(Credentials {
+            user,
+            password_hash,
+        }) = credentials
+        else {
+            // It can be as large as the request body, so free it before waiting for a hashing slot.
+            drop(password);
+            self.passwords.hash("placeholder".into()).await?;
+            return Ok(None);
+        };
+        if !self.passwords.verify(password, password_hash).await? {
+            return Ok(None);
+        }
+
+        let mut connection = self.db.acquire().await?;
+        let response = self
+            .start_session(&mut connection, user, user_agent)
+            .await?;
+        Ok(Some(response))
+    }
+
+    /// Saves a new session and issues its tokens.
+    async fn start_session(
+        &self,
+        db: &mut PgConnection,
+        user: CurrentUser,
+        user_agent: Option<&str>,
+    ) -> anyhow::Result<AuthResponse> {
         let session_id = Uuid::now_v7();
         let refresh_token = RefreshToken::generate(session_id)?;
         let access_token = self.access_tokens.issue(AccessClaims {
             user_id: user.id,
             session_id,
         })?;
-
-        let mut transaction = self.db.begin().await?;
-        users::create(&mut transaction, &user, &password_hash).await?;
         sessions::create(
-            &mut transaction,
+            db,
             NewSession {
                 id: session_id,
                 user_id: user.id,
@@ -78,8 +133,6 @@ impl Auth {
             },
         )
         .await?;
-        transaction.commit().await?;
-
         Ok(AuthResponse {
             user,
             access_token,

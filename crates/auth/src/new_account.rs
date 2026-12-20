@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 
 use murmur_protocol::{RegisterRequest, Secret};
 
+/// The longest password an account can have, in characters.
+pub(crate) const MAX_PASSWORD_LENGTH: usize = 128;
+
 /// The details of a new user, already checked against every input rule.
 pub struct NewAccount {
     pub(crate) username: String,
@@ -39,7 +42,7 @@ impl NewAccount {
             ),
             (
                 "password",
-                (10..=128).contains(&account.password.expose().chars().count()),
+                (10..=MAX_PASSWORD_LENGTH).contains(&account.password.expose().chars().count()),
                 "Use 10 to 128 characters.",
             ),
         ]
@@ -69,7 +72,7 @@ fn is_display_name(value: &str) -> bool {
 }
 
 /// Catches typing slips. Only sending an email can show that an address exists.
-fn is_email(value: &str) -> bool {
+pub(crate) fn is_email(value: &str) -> bool {
     // The longest address that SMTP can deliver to.
     value.len() <= 254
         && !value.chars().any(|c| c.is_whitespace() || c.is_control())

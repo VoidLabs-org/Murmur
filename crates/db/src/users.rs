@@ -55,3 +55,29 @@ pub async fn find_current(db: &PgPool, id: Uuid) -> sqlx::Result<Option<CurrentU
     .fetch_optional(db)
     .await
 }
+
+/// A user and the hash to check their password against.
+pub struct Credentials {
+    pub user: CurrentUser,
+    pub password_hash: String,
+}
+
+/// Finds the user with this email, whatever its capitals.
+pub async fn find_credentials(db: &PgPool, email: &str) -> sqlx::Result<Option<Credentials>> {
+    let row = sqlx::query!(
+        "SELECT id, username, display_name, email, password_hash
+         FROM users WHERE lower(email) = lower($1)",
+        email,
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|row| Credentials {
+        user: CurrentUser {
+            id: row.id,
+            username: row.username,
+            display_name: row.display_name,
+            email: row.email,
+        },
+        password_hash: row.password_hash,
+    }))
+}

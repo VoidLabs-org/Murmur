@@ -2156,6 +2156,7 @@ dependencies = [
  "murmur-gateway",
  "murmur-protocol",
  "reqwest",
+ "serde_json",
  "sqlx",
  "tokio",
  "tracing-subscriber",

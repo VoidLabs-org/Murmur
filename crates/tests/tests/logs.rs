@@ -5,7 +5,7 @@ use std::{
     sync::Mutex,
 };
 
-use murmur_protocol::{AuthResponse, RegisterRequest};
+use murmur_protocol::{AuthResponse, LoginRequest, RegisterRequest, Secret};
 use murmur_tests::Setup;
 use reqwest::StatusCode;
 use sqlx::PgPool;
@@ -54,14 +54,34 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
     let refused = register.send().await.unwrap();
     assert_eq!(refused.status(), StatusCode::CONFLICT);
 
+    let login = |password: Secret| {
+        murmur
+            .http
+            .post(format!("http://{}/v1/auth/login", murmur.api))
+            .json(&LoginRequest {
+                email: request.email.clone(),
+                password,
+            })
+            .send()
+    };
+    let logged_in = login(request.password.clone()).await.unwrap();
+    let logged_in: AuthResponse = logged_in.json().await.unwrap();
+    let wrong_password = "wrong horse battery";
+    let refused = login(wrong_password.into()).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
     let logs = String::from_utf8(LOGS.lock().unwrap().clone()).unwrap();
     assert!(logs.contains("/v1/auth/register"), "nothing was captured");
     let (_, refresh_secret) = created.refresh_token.expose().split_once('.').unwrap();
+    let (_, login_refresh_secret) = logged_in.refresh_token.expose().split_once('.').unwrap();
     for (name, secret) in [
         ("password", request.password.expose()),
         ("password hash", "$argon2id$"),
         ("access token", created.access_token.expose()),
         ("refresh token", refresh_secret),
+        ("wrong password", wrong_password),
+        ("access token of the login", logged_in.access_token.expose()),
+        ("refresh token of the login", login_refresh_secret),
     ] {
         assert!(!logs.contains(secret), "the logs contain the {name}");
     }

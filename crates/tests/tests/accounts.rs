@@ -1,6 +1,8 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use murmur_protocol::{AuthResponse, CurrentUser, ErrorCode, ErrorResponse, RegisterRequest};
+use murmur_protocol::{
+    AuthResponse, CurrentUser, ErrorCode, ErrorResponse, LoginRequest, RegisterRequest,
+};
 use murmur_tests::{Murmur, Setup};
 use reqwest::{Response, StatusCode, header};
 use sqlx::PgPool;
@@ -38,6 +40,25 @@ async fn register_ok(murmur: &Murmur, request: &RegisterRequest) -> AuthResponse
     let response = register(murmur, request).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response.json().await.expect("an account and its tokens")
+}
+
+async fn login(murmur: &Murmur, email: &str, password: &str) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/auth/login", murmur.api))
+        .json(&LoginRequest {
+            email: email.to_owned(),
+            password: password.into(),
+        })
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+async fn login_ok(murmur: &Murmur, email: &str, password: &str) -> AuthResponse {
+    let response = login(murmur, email, password).await;
+    assert_eq!(response.status(), StatusCode::OK, "{email:?}");
+    response.json().await.expect("the user and their tokens")
 }
 
 async fn me(murmur: &Murmur, authorization: Option<&str>) -> Response {
@@ -316,4 +337,107 @@ async fn an_unreadable_body_uses_the_error_shape(db: PgPool) {
             .unwrap();
         assert_error(response, status, ErrorCode::ValidationFailed).await;
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn logging_in_ignores_capitals_and_spaces_around_the_email(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let registered = register_ok(&murmur, &ada()).await;
+    register_ok(&murmur, &grace()).await;
+
+    for email in ["Ada@example.com", "aDA@EXAMPLE.com", "  ada@example.com\t"] {
+        let response = login_ok(&murmur, email, "correct horse battery").await;
+        assert_eq!(response.user, registered.user);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_longest_password_can_log_in(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    // The limit counts characters, and each of these is two bytes.
+    let password = "\u{e9}".repeat(128);
+    let request = RegisterRequest {
+        password: password.as_str().into(),
+        ..ada()
+    };
+    register_ok(&murmur, &request).await;
+    login_ok(&murmur, "ada@example.com", &password).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn each_login_is_a_separate_session(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let registered = register_ok(&murmur, &ada()).await;
+    let first = login_ok(&murmur, "ada@example.com", "correct horse battery").await;
+    let second = login_ok(&murmur, "ada@example.com", "correct horse battery").await;
+
+    let session_id = |response: &AuthResponse| {
+        let (id, _) = response.refresh_token.expose().split_once('.').unwrap();
+        id.to_owned()
+    };
+    assert_ne!(session_id(&first), session_id(&registered));
+    assert_ne!(session_id(&second), session_id(&registered));
+    assert_ne!(session_id(&first), session_id(&second));
+
+    for session in [&registered, &first, &second] {
+        let token = session.access_token.expose();
+        let response = me(&murmur, Some(&format!("Bearer {token}"))).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let current: CurrentUser = response.json().await.unwrap();
+        assert_eq!(current, registered.user);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_failed_login_does_not_say_what_was_wrong(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    register_ok(&murmur, &ada()).await;
+
+    let too_long = "a".repeat(129);
+    let mut bodies = Vec::new();
+    for (email, password) in [
+        ("ada@example.com", "wrong horse battery"),
+        // Passwords are never trimmed.
+        ("ada@example.com", " correct horse battery "),
+        ("ada@example.com", ""),
+        ("ada@example.com", &too_long),
+        ("nobody@example.com", &too_long),
+        ("nobody@example.com", "correct horse battery"),
+        ("not an email", "correct horse battery"),
+        ("a\0da@example.com", "correct horse battery"),
+        ("", ""),
+    ] {
+        let response = login(&murmur, email, password).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{email:?}");
+        bodies.push(response.text().await.unwrap());
+    }
+    let error: ErrorResponse = serde_json::from_str(&bodies[0]).unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidCredentials);
+    assert!(bodies.iter().all(|body| *body == bodies[0]), "{bodies:?}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_unknown_email_takes_as_long_as_a_wrong_password(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    register_ok(&murmur, &ada()).await;
+
+    // Other tests slow some attempts down, so compare the fastest of several.
+    let mut wrong_password = Duration::MAX;
+    let mut unknown_email = Duration::MAX;
+    for _ in 0..10 {
+        for (email, fastest) in [
+            ("ada@example.com", &mut wrong_password),
+            ("nobody@example.com", &mut unknown_email),
+        ] {
+            let start = Instant::now();
+            let response = login(&murmur, email, "wrong horse battery").await;
+            *fastest = start.elapsed().min(*fastest);
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+    // Without a password hash, an unknown email is many times faster.
+    assert!(
+        unknown_email > wrong_password / 2,
+        "{unknown_email:?} against {wrong_password:?}"
+    );
 }
