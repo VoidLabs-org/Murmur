@@ -1,6 +1,9 @@
-//! WebSocket gateway. Only the health check exists so far.
+//! WebSocket gateway.
 
+mod connection;
 mod settings;
+
+use std::sync::Arc;
 
 use axum::{Json, Router, routing::get};
 use murmur_common::http::with_json_errors;
@@ -12,13 +15,17 @@ pub use settings::Settings;
 
 /// Returns the routes to serve. It never applies migrations: only the API does.
 ///
-/// No route uses the database or the settings yet.
-pub fn app(_db: PgPool, _settings: Settings) -> Router {
-    router()
+/// No route uses the database yet.
+pub fn app(_db: PgPool, settings: Settings) -> Router {
+    router(settings)
 }
 
-fn router() -> Router {
-    with_json_errors(Router::new().route("/health", get(health))).layer(TraceLayer::new_for_http())
+fn router(settings: Settings) -> Router {
+    let routes = Router::new()
+        .route("/health", get(health))
+        .route("/gateway", get(connection::connect))
+        .with_state(Arc::new(settings));
+    with_json_errors(routes).layer(TraceLayer::new_for_http())
 }
 
 async fn health() -> Json<HealthResponse> {
@@ -43,7 +50,8 @@ mod tests {
     #[tokio::test]
     async fn health_reports_ok() {
         let request = Request::get("/health").body(Body::empty()).unwrap();
-        let response = router().oneshot(request).await.unwrap();
+        let settings = Settings::new("a-signing-secret-that-only-tests-use".into());
+        let response = router(settings).oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
