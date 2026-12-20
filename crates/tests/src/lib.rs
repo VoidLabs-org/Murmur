@@ -19,8 +19,8 @@ use futures_util::{SinkExt, StreamExt};
 use murmur_common::{config::RedisSettings, http::serve_until};
 use murmur_db::PgPool;
 use murmur_protocol::{
-    AuthResponse, ClientFrame, ClientOp, CloseCode, ErrorCode, ErrorResponse, GatewayFrame,
-    RegisterRequest, Secret,
+    AuthResponse, ClientFrame, ClientOp, ErrorCode, ErrorResponse, GatewayFrame, RegisterRequest,
+    Secret,
 };
 use reqwest::{Response, StatusCode};
 use tokio::{
@@ -61,7 +61,7 @@ impl Setup {
         let api = murmur_api::app(self.db.clone(), self.api)
             .await
             .expect("the API should start");
-        let gateway = murmur_gateway::app(self.db, self.gateway);
+        let gateway = murmur_gateway::app(self.db, self.gateway).expect("the gateway should start");
         let api = Service::start(api).await;
         let gateway = Service::start(gateway).await;
         Murmur {
@@ -168,10 +168,10 @@ impl GatewayClient {
     }
 
     /// Checks that the gateway sends nothing more and closes the connection with this code.
-    pub async fn assert_closed(&mut self, code: CloseCode) {
+    pub async fn assert_closed(&mut self, code: impl Into<u16>) {
         match self.next().await {
             Message::Close(Some(close)) => {
-                assert_eq!(u16::from(close.code), u16::from(code), "{}", close.reason);
+                assert_eq!(u16::from(close.code), code.into(), "{}", close.reason);
             }
             other => panic!("expected the connection to close, got {other:?}"),
         }

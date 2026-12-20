@@ -2170,6 +2170,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "murmur-auth",
  "murmur-common",
  "murmur-db",
  "murmur-protocol",
@@ -2178,6 +2179,8 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http 0.7.1",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
