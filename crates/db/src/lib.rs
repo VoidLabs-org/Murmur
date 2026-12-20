@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use sqlx::{
-    Connection, PgConnection,
+    Connection,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use tokio::time::timeout;
@@ -12,7 +12,7 @@ use tokio::time::timeout;
 pub mod sessions;
 pub mod users;
 
-pub use sqlx::PgPool;
+pub use sqlx::{PgConnection, PgPool};
 
 /// How long Postgres may take to accept the first connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);

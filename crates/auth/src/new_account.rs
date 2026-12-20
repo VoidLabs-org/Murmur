@@ -69,7 +69,7 @@ fn is_display_name(value: &str) -> bool {
 }
 
 /// Catches typing slips. Only sending an email can show that an address exists.
-fn is_email(value: &str) -> bool {
+pub(crate) fn is_email(value: &str) -> bool {
     // The longest address that SMTP can deliver to.
     value.len() <= 254
         && !value.chars().any(|c| c.is_whitespace() || c.is_control())
