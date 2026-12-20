@@ -39,5 +39,12 @@ Dark is the default theme. Both themes use the same token names.
 
 - The register screen needs a **username** field, which `s02-register` does not draw. The display name field stays, and login is still by email.
 - The register screen has no "I agree to the Terms and the Privacy Policy" checkbox, because neither document exists.
-- The login screen leaves out the "Forgot password?" link until password reset exists.
+- The login screen has no "Forgot password?" link. Password reset needs email, which is not in v1.
+- A control appears only once its feature works. Until then, leave it out: no disabled buttons and no "coming soon" labels.
+- The sidebar shows one flat list under a "Channels" heading until categories exist. `s04-main` groups channels under Info, Craft and Events.
+- The member list has no "Organizers" group until roles exist, only Online and Offline.
+- Profiles have no custom status text, and user settings have no message density option.
+- Avatars show initials until photo uploads exist.
+- Invites are codes that people paste, not `murmur.app` links, until a link can open the app.
+- Messages written offline wait as "Sending…" and go out by themselves. "Not sent", with Retry and Delete, shows only if the server rejects a message or it has waited 5 minutes. `s14-st-problems` shows both behaviours for an offline message.
 - Inter is bundled with the app. The design file loads it from Google Fonts, which the app's security policy blocks.
