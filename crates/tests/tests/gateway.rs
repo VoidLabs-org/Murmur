@@ -353,3 +353,24 @@ async fn a_failure_on_our_side_does_not_blame_the_token(db: PgPool) {
     // The standard code for an internal error.
     client.assert_closed(1011u16).await;
 }
+
+#[sqlx::test(migrations = false)]
+async fn a_stalled_database_does_not_hold_the_connection(db: PgPool) {
+    let mut setup = Setup::new(db.clone());
+    setup.gateway.authenticate_timeout = Duration::from_millis(300);
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let mut client = connect(&murmur).await;
+    // Every query on the table waits until this transaction ends.
+    let mut transaction = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE users IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+
+    client.send(identify(&ada.access_token)).await;
+
+    // The standard code for an internal error.
+    client.assert_closed(1011u16).await;
+    transaction.rollback().await.unwrap();
+}

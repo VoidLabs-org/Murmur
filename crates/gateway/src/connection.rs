@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
 
+use anyhow::anyhow;
 use axum::{
     extract::{
         Query, State, WebSocketUpgrade,
@@ -99,7 +100,10 @@ async fn serve(socket: &mut WebSocket, state: &AppState) -> Result<Infallible, E
         .await
         .unwrap_or(Err(End::Close(CloseCode::NotIdentified)))?;
     // Checked only here, so a token that expires later does not close the connection.
-    let user = authenticate(state, &token).await?;
+    // The socket is not read meanwhile, so a stalled database must not hold the connection.
+    let user = timeout(settings.authenticate_timeout, authenticate(state, &token))
+        .await
+        .unwrap_or_else(|_| Err(End::Failed(anyhow!("looking up the user took too long"))))?;
     drop(token);
 
     let ready = GatewayOp::Ready {
