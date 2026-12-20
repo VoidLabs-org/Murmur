@@ -4,44 +4,10 @@ use murmur_protocol::{
     AuthResponse, CurrentUser, ErrorCode, ErrorResponse, LoginRequest, RefreshRequest,
     RefreshResponse, RegisterRequest, Secret,
 };
-use murmur_tests::{Murmur, Setup};
+use murmur_tests::{Murmur, Setup, ada, assert_error, grace, register, register_ok};
 use reqwest::{Response, StatusCode, header};
 use sqlx::PgPool;
 use tokio::time::sleep;
-
-fn ada() -> RegisterRequest {
-    RegisterRequest {
-        username: "Ada.L".to_owned(),
-        display_name: "Ada".to_owned(),
-        email: "Ada@example.com".to_owned(),
-        password: "correct horse battery".into(),
-    }
-}
-
-fn grace() -> RegisterRequest {
-    RegisterRequest {
-        username: "grace".to_owned(),
-        display_name: "Grace".to_owned(),
-        email: "grace@example.com".to_owned(),
-        password: "correct horse battery".into(),
-    }
-}
-
-async fn register(murmur: &Murmur, request: &RegisterRequest) -> Response {
-    murmur
-        .http
-        .post(format!("http://{}/v1/auth/register", murmur.api))
-        .json(request)
-        .send()
-        .await
-        .expect("the API should answer")
-}
-
-async fn register_ok(murmur: &Murmur, request: &RegisterRequest) -> AuthResponse {
-    let response = register(murmur, request).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.expect("an account and its tokens")
-}
 
 async fn login(murmur: &Murmur, email: &str, password: &str) -> Response {
     murmur
@@ -103,12 +69,6 @@ async fn me(murmur: &Murmur, authorization: Option<&str>) -> Response {
         request = request.header(header::AUTHORIZATION, value);
     }
     request.send().await.expect("the API should answer")
-}
-
-async fn assert_error(response: Response, status: StatusCode, code: ErrorCode) {
-    assert_eq!(response.status(), status);
-    let error: ErrorResponse = response.json().await.expect("the shared error shape");
-    assert_eq!(error.code, code);
 }
 
 #[sqlx::test(migrations = false)]
