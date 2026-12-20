@@ -56,6 +56,26 @@ pub async fn find_current(db: &PgPool, id: Uuid) -> sqlx::Result<Option<CurrentU
     .await
 }
 
+/// Finds the user of a session, or returns `None` if the session has ended or expired.
+///
+/// It includes their email, so never show the result to anyone else.
+pub async fn find_by_session(
+    db: &PgPool,
+    id: Uuid,
+    session_id: Uuid,
+) -> sqlx::Result<Option<CurrentUser>> {
+    sqlx::query_as!(
+        CurrentUser,
+        "SELECT users.id, users.username, users.display_name, users.email
+         FROM sessions JOIN users ON users.id = sessions.user_id
+         WHERE sessions.id = $1 AND sessions.user_id = $2 AND sessions.expires_at > now()",
+        session_id,
+        id,
+    )
+    .fetch_optional(db)
+    .await
+}
+
 /// A user and the hash to check their password against.
 pub struct Credentials {
     pub user: CurrentUser,

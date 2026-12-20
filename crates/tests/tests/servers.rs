@@ -2,31 +2,14 @@ use std::time::Duration;
 
 use murmur_protocol::{
     ChannelType, CreateServerRequest, ErrorCode, ErrorResponse, PageQuery, Secret, Server,
-    ServerList, ServerWithChannels,
+    ServerList,
 };
-use murmur_tests::{Murmur, Setup, ada, assert_error, grace, register_ok};
+use murmur_tests::{
+    Murmur, Setup, ada, assert_error, create_server, create_server_ok, grace, register_ok,
+};
 use reqwest::{Response, StatusCode};
 use sqlx::PgPool;
 use tokio::{task::JoinSet, time::timeout};
-
-async fn create(murmur: &Murmur, access_token: &Secret, name: &str) -> Response {
-    murmur
-        .http
-        .post(format!("http://{}/v1/servers", murmur.api))
-        .bearer_auth(access_token.expose())
-        .json(&CreateServerRequest {
-            name: name.to_owned(),
-        })
-        .send()
-        .await
-        .expect("the API should answer")
-}
-
-async fn create_ok(murmur: &Murmur, access_token: &Secret, name: &str) -> ServerWithChannels {
-    let response = create(murmur, access_token, name).await;
-    assert_eq!(response.status(), StatusCode::CREATED, "{name:?}");
-    response.json().await.expect("a server and its channels")
-}
 
 /// Lists servers with this query string.
 async fn get_list(murmur: &Murmur, access_token: &Secret, query: &str) -> Response {
@@ -60,7 +43,7 @@ async fn a_new_server_is_ready_to_use(db: PgPool) {
     let ada = register_ok(&murmur, &ada()).await;
     assert_eq!(list(&murmur, &ada.access_token).await, []);
 
-    let created = create_ok(&murmur, &ada.access_token, "Analytical Engines").await;
+    let created = create_server_ok(&murmur, &ada.access_token, "Analytical Engines").await;
     assert_eq!(created.server.name, "Analytical Engines");
     assert_eq!(created.server.owner_id, ada.user.id);
     let [general] = created.channels.as_slice() else {
@@ -80,9 +63,9 @@ async fn users_only_see_servers_they_are_a_member_of(db: PgPool) {
     let grace = register_ok(&murmur, &grace()).await;
 
     // Two servers can share a name.
-    let first = create_ok(&murmur, &ada.access_token, "Engines").await;
-    let other = create_ok(&murmur, &grace.access_token, "Engines").await;
-    let second = create_ok(&murmur, &ada.access_token, "Poetry").await;
+    let first = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let other = create_server_ok(&murmur, &grace.access_token, "Engines").await;
+    let second = create_server_ok(&murmur, &ada.access_token, "Poetry").await;
 
     assert_eq!(
         list(&murmur, &ada.access_token).await,
@@ -104,13 +87,13 @@ async fn a_server_name_has_1_to_100_characters_after_trimming(db: PgPool) {
         (&longest, &longest),
         (&format!(" {longest} "), &longest),
     ] {
-        let created = create_ok(&murmur, &ada.access_token, name).await;
+        let created = create_server_ok(&murmur, &ada.access_token, name).await;
         assert_eq!(created.server.name, saved);
     }
 
     let before = list(&murmur, &ada.access_token).await;
     for name in ["", " \t ", &"a".repeat(101), "Engi\0nes", "Engi\nnes"] {
-        let response = create(&murmur, &ada.access_token, name).await;
+        let response = create_server(&murmur, &ada.access_token, name).await;
         assert_eq!(
             response.status(),
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -133,7 +116,7 @@ async fn a_failed_creation_leaves_nothing_behind(db: PgPool) {
         .execute(&db)
         .await
         .unwrap();
-    let response = create(&murmur, &ada.access_token, "Engines").await;
+    let response = create_server(&murmur, &ada.access_token, "Engines").await;
     assert_error(
         response,
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -168,7 +151,7 @@ async fn paging_in_either_direction_returns_every_server_once(db: PgPool) {
     let token = &ada.access_token;
     let mut all = Vec::new();
     for name in ["a", "b", "c", "d", "e"] {
-        all.push(create_ok(&murmur, token, name).await.server);
+        all.push(create_server_ok(&murmur, token, name).await.server);
     }
     let limit = Some(2);
 
@@ -228,7 +211,7 @@ async fn a_page_has_50_servers_unless_the_client_asks_for_up_to_100(db: PgPool) 
     let ada = register_ok(&murmur, &ada()).await;
     let mut all = Vec::new();
     for _ in 0..51 {
-        let created = create_ok(&murmur, &ada.access_token, "Engines").await;
+        let created = create_server_ok(&murmur, &ada.access_token, "Engines").await;
         all.push(created.server);
     }
 
@@ -280,10 +263,10 @@ async fn a_user_at_the_server_limit_cannot_create_another(db: PgPool) {
     let ada = register_ok(&murmur, &ada()).await;
     let grace = register_ok(&murmur, &grace()).await;
     for name in ["Engines", "Poetry"] {
-        create_ok(&murmur, &ada.access_token, name).await;
+        create_server_ok(&murmur, &ada.access_token, name).await;
     }
 
-    let response = create(&murmur, &ada.access_token, "One too many").await;
+    let response = create_server(&murmur, &ada.access_token, "One too many").await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let error: ErrorResponse = response.json().await.unwrap();
     assert_eq!(error.code, ErrorCode::ServerLimitReached);
@@ -291,7 +274,7 @@ async fn a_user_at_the_server_limit_cannot_create_another(db: PgPool) {
     assert_eq!(list(&murmur, &ada.access_token).await.len(), 2);
 
     // The limit is per user.
-    create_ok(&murmur, &grace.access_token, "Compilers").await;
+    create_server_ok(&murmur, &grace.access_token, "Compilers").await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -337,7 +320,7 @@ async fn simultaneous_requests_cannot_pass_the_server_limit(db: PgPool) {
     let first = requests.join_next().await.unwrap().unwrap().unwrap();
     assert_eq!(first.status(), StatusCode::CREATED);
 
-    let retry = create(&murmur, &ada.access_token, "Engines").await;
+    let retry = create_server(&murmur, &ada.access_token, "Engines").await;
     assert_error(retry, StatusCode::CONFLICT, ErrorCode::ServerLimitReached).await;
     assert_eq!(list(&murmur, &ada.access_token).await.len(), 1);
 }

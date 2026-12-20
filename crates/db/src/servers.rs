@@ -177,3 +177,60 @@ pub async fn list_for_member(db: &PgPool, user_id: Uuid, page: Page) -> sqlx::Re
     .fetch_all(db)
     .await
 }
+
+/// Lists every server a user is a member of, each with all its channels, both oldest first.
+///
+/// It has no pages, because the number of servers per user is limited.
+pub async fn list_with_channels_for_member(
+    db: &PgPool,
+    user_id: Uuid,
+) -> sqlx::Result<Vec<ServerWithChannels>> {
+    // One statement, so that the servers and channels are from the same moment.
+    let rows = sqlx::query!(
+        r#"SELECT servers.id, servers.owner_id, servers.name,
+                  channels.id AS "channel_id?", channels.type AS "channel_type?",
+                  channels.name AS "channel_name?"
+           FROM members
+           JOIN servers ON servers.id = members.server_id
+           LEFT JOIN channels ON channels.server_id = servers.id
+           WHERE members.user_id = $1
+           ORDER BY members.server_id, channels.id"#,
+        user_id,
+    )
+    .fetch_all(db)
+    .await?;
+
+    let mut servers: Vec<ServerWithChannels> = Vec::new();
+    for row in rows {
+        if servers.last().is_none_or(|last| last.server.id != row.id) {
+            servers.push(ServerWithChannels {
+                server: Server {
+                    id: row.id,
+                    owner_id: row.owner_id,
+                    name: row.name,
+                },
+                channels: Vec::new(),
+            });
+        }
+        // A server without channels has one row, with none of these.
+        if let (Some(id), Some(kind), Some(name), Some(server)) = (
+            row.channel_id,
+            row.channel_type,
+            row.channel_name,
+            servers.last_mut(),
+        ) {
+            let kind = parse_channel_type(&kind)?;
+            server.channels.push(Channel { id, kind, name });
+        }
+    }
+    Ok(servers)
+}
+
+fn parse_channel_type(kind: &str) -> sqlx::Result<ChannelType> {
+    match kind {
+        "text" => Ok(ChannelType::Text),
+        other => Err(sqlx::Error::Decode(
+            format!("unknown channel type {other:?}").into(),
+        )),
+    }
+}
