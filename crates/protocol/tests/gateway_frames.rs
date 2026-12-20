@@ -233,7 +233,7 @@ fn general_json() -> Value {
     json!({ "id": CHANNEL_ID, "type": "text", "name": "general", "topic": "" })
 }
 
-/// Checks an event of a gateway session, which always has a `seq`.
+/// Checks an event that a resume replays, so it has a `seq`.
 #[track_caller]
 fn assert_event(op: GatewayOp, name: &str, d: Value) {
     assert_json(

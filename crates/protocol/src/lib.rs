@@ -74,6 +74,7 @@ pub enum ErrorCode {
     ChannelNameTaken,
     /// The server already has as many channels as allowed.
     ChannelLimitReached,
+    /// Too many requests. When the wait is known, the `Retry-After` header holds it in seconds.
     RateLimited,
     /// Something failed on our side. The cause is only in the logs.
     InternalError,

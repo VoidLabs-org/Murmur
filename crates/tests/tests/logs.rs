@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 #[sqlx::test(migrations = false)]
-async fn tokens_and_passwords_are_never_logged(db: PgPool) {
+async fn credentials_are_never_logged(db: PgPool) {
     // The second directive is what someone debugging the gateway could set.
     logs::capture("trace,tungstenite::protocol=trace");
     let murmur = Setup::new(db).start().await;
@@ -74,6 +74,13 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
         StatusCode::NO_CONTENT
     );
 
+    // An invite code travels in the address.
+    let invite_code = "k3Jx9QmP2vLd";
+    let url = format!("http://{}/v1/invites/{invite_code}/accept", murmur.api);
+    // No route accepts an invite yet.
+    let refused = murmur.http.post(url).send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+
     let mut client = GatewayClient::connect(&murmur).await;
     client.receive().await;
     // The other session has ended, so its token would be refused.
@@ -121,6 +128,7 @@ async fn tokens_and_passwords_are_never_logged(db: PgPool) {
         ("refresh token of the login", login_refresh_secret),
         ("refreshed access token", refreshed.access_token.expose()),
         ("refreshed refresh token", new_refresh_secret),
+        ("invite code", invite_code),
     ] {
         assert!(!logs.contains(secret), "the logs contain the {name}");
     }

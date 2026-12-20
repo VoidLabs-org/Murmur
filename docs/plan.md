@@ -128,7 +128,7 @@ The REST API is versioned under `/v1`, speaks JSON and covers everything that is
 - Pagination: cursor-based with `before`, `after` and `limit` (default 50, max 100), never offsets.
 - Errors: one JSON shape, `{ "code": "...", "message": "...", "details": {} }`, with correct HTTP status codes.
 - Idempotency: sending a message carries a client-generated `nonce`, so a retry never creates a duplicate.
-- Rate limits: per user and per route, reported in response headers.
+- Rate limits: per user and per route. A rejected request says how many seconds to wait in the `Retry-After` header.
 
 | Area       | Method and path                                             | Purpose                                    |
 | ---------- | ----------------------------------------------------------- | ------------------------------------------ |

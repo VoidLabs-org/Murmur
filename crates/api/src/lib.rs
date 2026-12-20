@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
+    extract::{MatchedPath, Request},
     http::{HeaderValue, Method, header},
     routing::{get, post},
 };
@@ -20,6 +21,7 @@ use murmur_common::http::with_json_errors;
 use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tracing::Span;
 
 pub use murmur_common::rate_limit::RateLimit;
 pub use settings::Settings;
@@ -81,7 +83,17 @@ fn router(state: AppState) -> Router {
         .with_state(state);
     with_json_errors(routes)
         .layer(cors)
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
+}
+
+/// Describes a request in the logs by its route, for example `/v1/invites/{code}/accept`, because
+/// the address itself can hold an invite code.
+fn request_span(request: &Request) -> Span {
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("unknown", MatchedPath::as_str);
+    tracing::debug_span!("request", method = %request.method(), route)
 }
 
 async fn health() -> Json<HealthResponse> {

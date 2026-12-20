@@ -116,7 +116,8 @@ export type LoginRequest = { email: string, password: Secret, };
 export type Member = { user: User, presence: Presence, };
 
 /**
- * One page of a server's members, ordered by user ID. `before` and `after` take a user ID.
+ * One page of a server's members, lowest user ID first. To get the next page, pass the last
+ * member's user ID as `after`.
  */
 export type MemberList = { members: Array<Member>, };
 

@@ -187,7 +187,8 @@ pub struct UpdateChannelRequest {
     pub topic: Option<String>,
 }
 
-/// One page of a server's members, ordered by user ID. `before` and `after` take a user ID.
+/// One page of a server's members, lowest user ID first. To get the next page, pass the last
+/// member's user ID as `after`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct MemberList {
