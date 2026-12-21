@@ -1,7 +1,15 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 
-import { AuthLayout, Field, FormError, LinkButton, SubmitButton } from "./AuthLayout";
+import {
+  AuthLayout,
+  Field,
+  FormError,
+  PasswordField,
+  SecondaryButton,
+  SubmitButton,
+} from "./AuthLayout";
+import { EMAIL_MESSAGE, isEmail } from "./email";
 import { describeFailure } from "./errors";
 import { useSession } from "./session";
 
@@ -17,6 +25,7 @@ export function LoginScreen({ onRegister }: { onRegister: () => void }) {
     event.preventDefault();
     const found: typeof errors = {};
     if (!email.trim()) found.email = "Enter your email address.";
+    else if (!isEmail(email)) found.email = EMAIL_MESSAGE;
     if (!password) found.password = "Enter your password.";
     setErrors(found);
     setFailure(null);
@@ -32,17 +41,15 @@ export function LoginScreen({ onRegister }: { onRegister: () => void }) {
   }
 
   return (
-    <AuthLayout
-      title="Welcome back"
-      footer={
-        <>
-          New to Murmur? <LinkButton onClick={onRegister}>Create an account</LinkButton>
-        </>
-      }
-    >
-      <form noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
+    <AuthLayout title="Welcome back" subtitle="Log in to continue to Murmur.">
+      <form
+        noValidate
+        onSubmit={(event) => void submit(event)}
+        className="mt-7 flex flex-col gap-4"
+      >
         <Field
           label="Email"
+          icon="mail"
           type="email"
           autoComplete="email"
           value={email}
@@ -52,9 +59,8 @@ export function LoginScreen({ onRegister }: { onRegister: () => void }) {
             setErrors((old) => ({ ...old, email: undefined }));
           }}
         />
-        <Field
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="current-password"
           value={password}
           error={errors.password}
@@ -66,6 +72,12 @@ export function LoginScreen({ onRegister }: { onRegister: () => void }) {
         <FormError message={failure} />
         <SubmitButton busy={busy}>Log in</SubmitButton>
       </form>
+      <div className="text-muted text-small my-6 flex items-center gap-3">
+        <span className="bg-border h-px flex-1" />
+        New to Murmur?
+        <span className="bg-border h-px flex-1" />
+      </div>
+      <SecondaryButton onClick={onRegister}>Create an account</SecondaryButton>
     </AuthLayout>
   );
 }

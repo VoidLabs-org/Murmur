@@ -118,6 +118,27 @@ test("an empty login form says what is missing next to each field", () => {
   expect(calls).toHaveLength(0);
 });
 
+test("an incomplete email is caught before logging in", () => {
+  fakeApi(() => signedIn());
+  renderApp();
+  type("Email", "ada");
+  type("Password", "correct horse");
+  fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+  expect(screen.getByText("Enter a full email address, like name@example.com.")).toBeTruthy();
+  expect(calls).toHaveLength(0);
+});
+
+test("the typed password can be shown and hidden again", () => {
+  fakeApi(() => signedIn());
+  renderApp();
+  const type = () => screen.getByLabelText("Password").getAttribute("type");
+  expect(type()).toBe("password");
+  fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+  expect(type()).toBe("text");
+  fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+  expect(type()).toBe("password");
+});
+
 test("a failed login says the email or password is wrong", async () => {
   fakeApi(() => failure(401, "invalid_credentials", "The email or password is wrong."));
   renderApp();
@@ -161,8 +182,8 @@ test("each invalid register field shows its message", () => {
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
   expect(screen.getByText("Use 3 to 32 letters, digits, underscores or full stops.")).toBeTruthy();
   expect(screen.getByText("Use 1 to 32 characters.")).toBeTruthy();
-  expect(screen.getByText("Enter a valid email address.")).toBeTruthy();
-  expect(screen.getByText("Use 10 to 128 characters.")).toBeTruthy();
+  expect(screen.getByText("Enter a full email address, like name@example.com.")).toBeTruthy();
+  expect(screen.getByText("Use at least 10 characters.")).toBeTruthy();
   expect(screen.getByText("The passwords do not match.")).toBeTruthy();
   expect(calls).toHaveLength(0);
 });
@@ -171,11 +192,11 @@ test("the register screen shows how strong the password is", () => {
   fakeApi(() => signedIn());
   renderApp();
   openRegister();
-  expect(screen.queryByText(/Password strength/)).toBeNull();
+  expect(screen.queryByText(/Strength:/)).toBeNull();
   type("Password", "abc");
-  expect(screen.getByText("Password strength: Weak")).toBeTruthy();
+  expect(screen.getByText("Strength: weak")).toBeTruthy();
   type("Password", "Correct-Horse-Battery-9 staple");
-  expect(screen.getByText("Password strength: Strong")).toBeTruthy();
+  expect(screen.getByText("Strength: strong")).toBeTruthy();
 });
 
 test("registering signs the person in", async () => {
@@ -310,10 +331,11 @@ test("a request that fails to refresh because the token was rejected ends the se
   expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeTruthy();
 });
 
-test("the theme switch changes the page and is remembered", () => {
+test("the theme switch changes the page and is remembered", async () => {
   fakeApi(() => signedIn());
   renderApp();
-  fireEvent.click(screen.getByRole("button", { name: "Switch to light theme" }));
+  logIn();
+  fireEvent.click(await screen.findByRole("button", { name: "Switch to light theme" }));
   expect(document.documentElement.dataset.theme).toBe("light");
   expect(localStorage.getItem("theme")).toBe("light");
 });
