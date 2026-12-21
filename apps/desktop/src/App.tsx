@@ -1,20 +1,46 @@
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { fetchHealth } from "./api";
+import { FormError } from "./auth/AuthLayout";
+import { describeFailure } from "./auth/errors";
+import { LoginScreen } from "./auth/LoginScreen";
+import { RegisterScreen } from "./auth/RegisterScreen";
+import { useSession } from "./auth/session";
 import { Logo } from "./Logo";
-import { applyTheme, savedTheme } from "./theme";
+import { ThemeToggle } from "./ThemeToggle";
 
-/** Placeholder that proves the app, tokens and API are wired together. The login screen replaces it. */
 export function App() {
-  const [theme, setTheme] = useState(savedTheme);
-  const nextTheme = theme === "dark" ? "light" : "dark";
+  const { user } = useSession();
+  const [screen, setScreen] = useState<"login" | "register">("login");
 
-  function toggleTheme() {
-    applyTheme(nextTheme);
-    setTheme(nextTheme);
+  if (user) return <SignedIn />;
+  return screen === "login" ? (
+    <LoginScreen
+      onRegister={() => {
+        setScreen("register");
+      }}
+    />
+  ) : (
+    <RegisterScreen
+      onLogin={() => {
+        setScreen("login");
+      }}
+    />
+  );
+}
+
+/** Placeholder until the main layout exists. */
+function SignedIn() {
+  const { user, logout } = useSession();
+  const [failure, setFailure] = useState<string | null>(null);
+
+  async function logOut() {
+    setFailure(null);
+    try {
+      await logout();
+    } catch (error) {
+      setFailure(`You are still signed in. ${describeFailure(error)}`);
+    }
   }
-
   return (
     <main className="grid h-screen place-items-center">
       <section className="rounded-panel border-border bg-surface flex w-80 flex-col gap-4 border p-6">
@@ -22,34 +48,17 @@ export function App() {
           <Logo />
           <h1 className="text-title font-bold tracking-tight">Murmur</h1>
         </header>
-        <ApiStatus />
+        <p className="text-secondary">Signed in as {user?.display_name}</p>
         <button
           type="button"
-          onClick={toggleTheme}
+          onClick={() => void logOut()}
           className="rounded-panel bg-accent text-accent-ink h-9 cursor-pointer font-semibold"
         >
-          Switch to {nextTheme} theme
+          Log out
         </button>
+        <FormError message={failure} />
+        <ThemeToggle />
       </section>
     </main>
-  );
-}
-
-function ApiStatus() {
-  const health = useQuery({
-    queryKey: ["health"],
-    queryFn: fetchHealth,
-    refetchInterval: 5000,
-    // The API can run on this machine, so it may be reachable without a network.
-    networkMode: "always",
-  });
-
-  if (health.isPending) return <p className="text-muted">Checking the API…</p>;
-  if (health.isError) return <p className="text-danger">API is not reachable</p>;
-  return (
-    <p className="text-secondary flex items-center gap-2">
-      <span className="bg-online size-2 rounded-full" />
-      API is running, version {health.data.version}
-    </p>
   );
 }
