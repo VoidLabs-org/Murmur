@@ -41,8 +41,8 @@
   --text-label--line-height: 16px;
   --text-small: 12.5px;
   --text-small--line-height: 18px;
-  --text-field: 13px;
-  --text-field--line-height: 20px;
+  --text-field-label: 13px;
+  --text-field-label--line-height: 20px;
   --text-body: 14px;
   --text-body--line-height: 20px;
   --text-button: 15px;
@@ -63,5 +63,10 @@
 @layer base {
   body {
     @apply bg-chat text-primary text-body font-sans;
+  }
+
+  /* Password fields have their own show button, so hide the one WebView2 draws on Windows. */
+  input::-ms-reveal {
+    display: none;
   }
 }

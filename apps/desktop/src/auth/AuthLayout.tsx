@@ -19,7 +19,7 @@ export function AuthLayout({
       <BrandPanel />
       {/* The form keeps its width in a small window, and the brand panel gives way. */}
       <div className="flex min-w-[464px] flex-1 overflow-y-auto p-8">
-        <section className="m-auto w-[400px]">
+        <section className="m-auto w-full max-w-[400px]">
           <h1 className="text-headline font-bold tracking-[-0.01em]">{title}</h1>
           <p className="text-muted mt-1.5">{subtitle}</p>
           {children}
@@ -107,7 +107,7 @@ export function Field({ label, icon, error, hint, action, ...input }: FieldProps
   const describedBy = [error && errorId, hint && hintId].filter(Boolean).join(" ");
   return (
     <div>
-      <label htmlFor={id} className="text-secondary text-field mb-1.5 block font-semibold">
+      <label htmlFor={id} className="text-secondary text-field-label mb-1.5 block font-semibold">
         {label}
       </label>
       <div
