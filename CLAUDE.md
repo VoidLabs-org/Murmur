@@ -36,6 +36,7 @@ The plan decides behaviour, data and scope. The design decides how things look. 
 **Client**
 
 - Use the token utilities from `src/styles/index.css` (`bg-chat`, `text-muted`, `rounded-panel`). No raw hex values and no new colours.
+- One main component per file. Shared ones go in `src/components/`, and ones for a single feature in its folder, such as `src/auth/`. Small variants that share styles can share a file, like `buttons.tsx`.
 - Virtualize every long list: messages, members, search results.
 - No blurs, backdrop filters or JavaScript animation.
 - Load no remote code, fonts or styles. Widen the CSP or Tauri capabilities only for a feature that needs it.
