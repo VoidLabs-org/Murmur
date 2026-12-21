@@ -111,7 +111,7 @@ pub async fn create(
 
 /// Counts the servers a user is a member of. Until the transaction ends, other calls for the same
 /// user return `None`, so call this before adding a membership to keep the user within the limit.
-async fn lock_and_count_memberships(
+pub(crate) async fn lock_and_count_memberships(
     transaction: &mut PgConnection,
     user_id: Uuid,
 ) -> sqlx::Result<Option<i64>> {
@@ -240,4 +240,38 @@ fn parse_channel_type(kind: &str) -> sqlx::Result<ChannelType> {
             format!("unknown channel type {other:?}").into(),
         )),
     }
+}
+
+/// Reads one server with all its channels, oldest first, or `None` if it does not exist.
+pub(crate) async fn find_with_channels(
+    connection: &mut PgConnection,
+    server_id: Uuid,
+) -> sqlx::Result<Option<ServerWithChannels>> {
+    let Some(server) = sqlx::query_as!(
+        Server,
+        "SELECT id, owner_id, name FROM servers WHERE id = $1",
+        server_id,
+    )
+    .fetch_optional(&mut *connection)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let rows = sqlx::query!(
+        "SELECT id, type AS kind, name FROM channels WHERE server_id = $1 ORDER BY id",
+        server_id,
+    )
+    .fetch_all(connection)
+    .await?;
+    let mut channels = Vec::with_capacity(rows.len());
+    for row in rows {
+        channels.push(Channel {
+            id: row.id,
+            kind: parse_channel_type(&row.kind)?,
+            name: row.name,
+            // Topics are not saved yet.
+            topic: String::new(),
+        });
+    }
+    Ok(Some(ServerWithChannels { server, channels }))
 }

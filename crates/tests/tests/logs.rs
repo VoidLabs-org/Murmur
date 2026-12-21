@@ -77,8 +77,14 @@ async fn credentials_are_never_logged(db: PgPool) {
     // An invite code travels in the address.
     let invite_code = "k3Jx9QmP2vLd";
     let url = format!("http://{}/v1/invites/{invite_code}/accept", murmur.api);
-    // No route accepts an invite yet.
-    let refused = murmur.http.post(url).send().await.unwrap();
+    // Signed in, so that the request reaches the handler. No such invite exists.
+    let refused = murmur
+        .http
+        .post(url)
+        .bearer_auth(created.access_token.expose())
+        .send()
+        .await
+        .unwrap();
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 
     let mut client = GatewayClient::connect(&murmur).await;

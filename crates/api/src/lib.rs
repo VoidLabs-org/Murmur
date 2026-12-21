@@ -42,6 +42,7 @@ struct AppState {
     auth: Arc<Auth>,
     rate_limits: Arc<RateLimits>,
     max_servers_per_user: u32,
+    max_members_per_server: u32,
 }
 
 impl AppState {
@@ -57,6 +58,7 @@ impl AppState {
             auth: Arc::new(auth),
             rate_limits: Arc::new(RateLimits::new(settings)?),
             max_servers_per_user: settings.max_servers_per_user,
+            max_members_per_server: settings.max_members_per_server,
         })
     }
 }
@@ -80,6 +82,8 @@ fn router(state: AppState) -> Router {
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/users/@me", get(users::me))
         .route("/v1/servers", get(servers::list).post(servers::create))
+        .route("/v1/servers/{id}/invites", post(servers::create_invite))
+        .route("/v1/invites/{code}/accept", post(servers::accept_invite))
         .with_state(state);
     with_json_errors(routes)
         .layer(cors)
