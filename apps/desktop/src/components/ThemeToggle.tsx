@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { applyTheme, savedTheme } from "./theme";
+import { applyTheme, savedTheme } from "../theme";
 
 export function ThemeToggle() {
   const [theme, setTheme] = useState(savedTheme);

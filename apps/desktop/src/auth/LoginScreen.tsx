@@ -1,14 +1,11 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 
-import {
-  AuthLayout,
-  Field,
-  FormError,
-  PasswordField,
-  SecondaryButton,
-  SubmitButton,
-} from "./AuthLayout";
+import { SecondaryButton, SubmitButton } from "../components/buttons";
+import { Field } from "../components/Field";
+import { FormError } from "../components/FormError";
+import { PasswordField } from "../components/PasswordField";
+import { AuthLayout } from "./AuthLayout";
 import { EMAIL_MESSAGE, isEmail } from "./email";
 import { describeFailure } from "./errors";
 import { useSession } from "./session";

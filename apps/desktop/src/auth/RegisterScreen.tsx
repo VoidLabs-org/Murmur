@@ -1,15 +1,12 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 
+import { LinkButton, SubmitButton } from "../components/buttons";
+import { Field } from "../components/Field";
+import { FormError } from "../components/FormError";
+import { PasswordField } from "../components/PasswordField";
 import { ApiError } from "../http";
-import {
-  AuthLayout,
-  Field,
-  FormError,
-  LinkButton,
-  PasswordField,
-  SubmitButton,
-} from "./AuthLayout";
+import { AuthLayout } from "./AuthLayout";
 import { EMAIL_MESSAGE, isEmail } from "./email";
 import { describeFailure } from "./errors";
 import {
@@ -19,6 +16,7 @@ import {
   passwordStrength,
 } from "./password";
 import { useSession } from "./session";
+import { StrengthMeter } from "./StrengthMeter";
 
 const FIELDS = ["username", "display_name", "email", "password"] as const;
 
@@ -166,23 +164,5 @@ export function RegisterScreen({ onLogin }: { onLogin: () => void }) {
         Already have an account? <LinkButton onClick={onLogin}>Log in</LinkButton>
       </p>
     </AuthLayout>
-  );
-}
-
-const STRENGTH_COLOURS = ["bg-danger", "bg-idle", "bg-online", "bg-online"] as const;
-
-function StrengthMeter({ level, label }: { level: number; label: string }) {
-  return (
-    <div>
-      <div className="flex gap-1" aria-hidden="true">
-        {[1, 2, 3, 4].map((step) => (
-          <span
-            key={step}
-            className={`h-1 flex-1 rounded-full ${step <= level ? STRENGTH_COLOURS[level - 1] : "bg-surface-hover"}`}
-          />
-        ))}
-      </div>
-      <p className="text-muted text-small mt-1.5">Strength: {label.toLowerCase()}</p>
-    </div>
   );
 }
