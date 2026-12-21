@@ -73,7 +73,9 @@ fn router(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(CLIENT_ORIGINS)
         .allow_methods([Method::GET, Method::POST])
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        // Without this, the webview cannot read how long a rate-limited client must wait.
+        .expose_headers([header::RETRY_AFTER]);
     let routes = Router::new()
         .route("/health", get(health))
         .route("/v1/auth/register", post(auth::register))
