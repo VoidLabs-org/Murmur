@@ -1,8 +1,13 @@
 import { useState } from "react";
 import type { SyntheticEvent } from "react";
 
+import { LinkButton, SubmitButton } from "../components/buttons";
+import { Field } from "../components/Field";
+import { FormError } from "../components/FormError";
+import { PasswordField } from "../components/PasswordField";
 import { ApiError } from "../http";
-import { AuthLayout, Field, FormError, LinkButton, SubmitButton } from "./AuthLayout";
+import { AuthLayout } from "./AuthLayout";
+import { EMAIL_MESSAGE, isEmail } from "./email";
 import { describeFailure } from "./errors";
 import {
   characterCount,
@@ -11,6 +16,7 @@ import {
   passwordStrength,
 } from "./password";
 import { useSession } from "./session";
+import { StrengthMeter } from "./StrengthMeter";
 
 const FIELDS = ["username", "display_name", "email", "password"] as const;
 
@@ -31,10 +37,12 @@ function validate(form: {
     errors.username = "Use 3 to 32 letters, digits, underscores or full stops.";
   const nameLength = characterCount(form.displayName.trim());
   if (nameLength < 1 || nameLength > 32) errors.display_name = "Use 1 to 32 characters.";
-  if (!/^[^\s@]+@[^\s@]+$/.test(form.email.trim())) errors.email = "Enter a valid email address.";
+  if (!isEmail(form.email)) errors.email = EMAIL_MESSAGE;
   const passwordLength = characterCount(form.password);
-  if (passwordLength < MIN_PASSWORD_LENGTH || passwordLength > MAX_PASSWORD_LENGTH)
-    errors.password = `Use ${MIN_PASSWORD_LENGTH} to ${MAX_PASSWORD_LENGTH} characters.`;
+  if (passwordLength < MIN_PASSWORD_LENGTH)
+    errors.password = `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
+  else if (passwordLength > MAX_PASSWORD_LENGTH)
+    errors.password = `Use at most ${MAX_PASSWORD_LENGTH} characters.`;
   if (form.confirm !== form.password) errors.confirm = "The passwords do not match.";
   return errors;
 }
@@ -86,17 +94,15 @@ export function RegisterScreen({ onLogin }: { onLogin: () => void }) {
   }
 
   return (
-    <AuthLayout
-      title="Create your account"
-      footer={
-        <>
-          Already have an account? <LinkButton onClick={onLogin}>Log in</LinkButton>
-        </>
-      }
-    >
-      <form noValidate onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
+    <AuthLayout title="Create your account" subtitle="It takes under a minute.">
+      <form
+        noValidate
+        onSubmit={(event) => void submit(event)}
+        className="mt-6 flex flex-col gap-3.5"
+      >
         <Field
           label="Username"
+          icon="at"
           autoComplete="username"
           value={username}
           error={errors.username}
@@ -107,6 +113,7 @@ export function RegisterScreen({ onLogin }: { onLogin: () => void }) {
         />
         <Field
           label="Display name"
+          icon="user"
           autoComplete="nickname"
           value={displayName}
           error={errors.display_name}
@@ -117,6 +124,7 @@ export function RegisterScreen({ onLogin }: { onLogin: () => void }) {
         />
         <Field
           label="Email"
+          icon="mail"
           type="email"
           autoComplete="email"
           value={email}
@@ -126,9 +134,8 @@ export function RegisterScreen({ onLogin }: { onLogin: () => void }) {
             setErrors((old) => ({ ...old, email: undefined }));
           }}
         />
-        <Field
+        <PasswordField
           label="Password"
-          type="password"
           autoComplete="new-password"
           value={password}
           error={errors.password}
@@ -140,6 +147,7 @@ export function RegisterScreen({ onLogin }: { onLogin: () => void }) {
         />
         <Field
           label="Confirm password"
+          icon="lock"
           type="password"
           autoComplete="new-password"
           value={confirm}
@@ -152,24 +160,9 @@ export function RegisterScreen({ onLogin }: { onLogin: () => void }) {
         <FormError message={failure} />
         <SubmitButton busy={busy}>Create account</SubmitButton>
       </form>
+      <p className="text-muted mt-5 text-center">
+        Already have an account? <LinkButton onClick={onLogin}>Log in</LinkButton>
+      </p>
     </AuthLayout>
-  );
-}
-
-const STRENGTH_COLOURS = ["bg-danger", "bg-idle", "bg-online", "bg-online"] as const;
-
-function StrengthMeter({ level, label }: { level: number; label: string }) {
-  return (
-    <div className="flex items-center gap-2">
-      <div className="flex flex-1 gap-1" aria-hidden="true">
-        {[1, 2, 3, 4].map((step) => (
-          <span
-            key={step}
-            className={`h-1 flex-1 rounded-full ${step <= level ? STRENGTH_COLOURS[level - 1] : "bg-border"}`}
-          />
-        ))}
-      </div>
-      <span className="text-muted text-small">Password strength: {label}</span>
-    </div>
   );
 }

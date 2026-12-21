@@ -1,12 +1,12 @@
 import { useState } from "react";
 
-import { FormError } from "./auth/AuthLayout";
 import { describeFailure } from "./auth/errors";
 import { LoginScreen } from "./auth/LoginScreen";
 import { RegisterScreen } from "./auth/RegisterScreen";
 import { useSession } from "./auth/session";
-import { Logo } from "./Logo";
-import { ThemeToggle } from "./ThemeToggle";
+import { FormError } from "./components/FormError";
+import { Logo } from "./components/Logo";
+import { ThemeToggle } from "./components/ThemeToggle";
 
 export function App() {
   const { user } = useSession();

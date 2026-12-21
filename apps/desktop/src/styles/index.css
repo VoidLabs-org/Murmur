@@ -41,16 +41,32 @@
   --text-label--line-height: 16px;
   --text-small: 12.5px;
   --text-small--line-height: 18px;
+  --text-field-label: 13px;
+  --text-field-label--line-height: 20px;
   --text-body: 14px;
   --text-body--line-height: 20px;
+  --text-button: 15px;
+  --text-button--line-height: 20px;
   --text-heading: 16px;
   --text-heading--line-height: 24px;
   --text-title: 24px;
   --text-title--line-height: 32px;
+  /* Larger sizes from the login and register boards. */
+  --text-wordmark: 22px;
+  --text-wordmark--line-height: 28px;
+  --text-headline: 28px;
+  --text-headline--line-height: 34px;
+  --text-display: 40px;
+  --text-display--line-height: 46px;
 }
 
 @layer base {
   body {
     @apply bg-chat text-primary text-body font-sans;
+  }
+
+  /* Password fields have their own show button, so hide the one WebView2 draws on Windows. */
+  input::-ms-reveal {
+    display: none;
   }
 }
