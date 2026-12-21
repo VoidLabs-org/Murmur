@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO invites (code, server_id, creator_id, expires_at, max_uses)\n           VALUES ($1, $2, $3, now() + make_interval(days => $4), $5)\n           RETURNING (extract(epoch FROM expires_at) * 1000)::bigint AS \"expires_at_ms?\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "expires_at_ms?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "827fb81aff4cde5d77a9f8cd857f58a146b8225f0a766cf8a2c2fb709397ab29"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE invites SET uses = uses + 1\n             WHERE code = $1\n               AND (expires_at IS NULL OR expires_at > now())\n               AND (max_uses IS NULL OR uses < max_uses)\n             RETURNING uses",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "uses",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "invites",
+            "name": "uses"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "677d2e7ad31ffc3665fe23aea11b552f69b3fa21f26c7a789c37b03b9a0aeb82"
+}

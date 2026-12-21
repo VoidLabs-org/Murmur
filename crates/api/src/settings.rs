@@ -18,6 +18,8 @@ pub struct Settings {
     pub refresh_limit_per_ip: RateLimit,
     /// How many servers a user can be a member of, owned and joined together.
     pub max_servers_per_user: u32,
+    /// How many members a server can have, its owner included.
+    pub max_members_per_server: u32,
 }
 
 impl Settings {
@@ -33,6 +35,7 @@ impl Settings {
             register_limit_per_ip: RateLimit::new(5, Duration::from_hours(1)),
             refresh_limit_per_ip: RateLimit::new(30, Duration::from_mins(1)),
             max_servers_per_user: 100,
+            max_members_per_server: 1000,
         }
     }
 }
