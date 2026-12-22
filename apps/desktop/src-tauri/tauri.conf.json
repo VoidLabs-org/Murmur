@@ -10,7 +10,15 @@
   },
   "app": {
     "windows": [
-      { "title": "Murmur", "width": 1440, "height": 900, "minWidth": 940, "minHeight": 600 }
+      {
+        "label": "main",
+        "create": false,
+        "title": "Murmur",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 940,
+        "minHeight": 600
+      }
     ],
     "security": {
       "csp": {

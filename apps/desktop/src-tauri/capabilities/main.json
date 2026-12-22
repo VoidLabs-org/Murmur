@@ -1,7 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "The main window calls no native commands yet. Add each permission only when a feature needs it.",
+  "description": "The saved sign-in commands, and closing the window once the latest sign-in is saved. Add each permission only when a feature needs it.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "allow-load-sign-in",
+    "allow-save-sign-in",
+    "allow-forget-sign-in",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-destroy"
+  ]
 }

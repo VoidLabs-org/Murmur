@@ -62,6 +62,16 @@ just dev     # run the API, the gateway and the desktop app
 
 The first `just dev` compiles everything, so it takes several minutes. A window opens and reports that the API is running.
 
+### Run a second copy
+
+Only one copy of Murmur runs at a time: opening it again brings the open window forward. To chat with yourself while developing, start a second copy with its own sign-in while `just dev` runs:
+
+```powershell
+$env:MURMUR_PROFILE = "second"; cargo run -p murmur-desktop
+```
+
+On macOS or Linux, run `MURMUR_PROFILE=second cargo run -p murmur-desktop`. Any name made of letters, digits and dashes works, and each name keeps its own saved sign-in and settings. Release builds ignore `MURMUR_PROFILE`. Development builds never read the release app's saved sign-in: they keep theirs under a name of their own.
+
 To change addresses or log levels, copy `.env.example` to `.env`. If you move the API, change `API_ADDR` and `VITE_API_URL` together. A release build also needs the new address in `connect-src` in `tauri.conf.json`, and fails with a reminder if it is missing.
 
 ## Commands

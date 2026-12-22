@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { SyntheticEvent } from "react";
 
 import { SecondaryButton, SubmitButton } from "../components/buttons";
+import { Checkbox } from "../components/Checkbox";
 import { Field } from "../components/Field";
 import { FormError } from "../components/FormError";
 import { PasswordField } from "../components/PasswordField";
@@ -14,6 +15,7 @@ export function LoginScreen({ onRegister }: { onRegister: () => void }) {
   const { login } = useSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [keep, setKeep] = useState(true);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,7 +32,7 @@ export function LoginScreen({ onRegister }: { onRegister: () => void }) {
 
     setBusy(true);
     try {
-      await login({ email: email.trim(), password });
+      await login({ email: email.trim(), password }, keep);
     } catch (error) {
       setFailure(describeFailure(error));
       setBusy(false);
@@ -66,6 +68,9 @@ export function LoginScreen({ onRegister }: { onRegister: () => void }) {
             setErrors((old) => ({ ...old, password: undefined }));
           }}
         />
+        <Checkbox checked={keep} onChange={setKeep}>
+          Keep me signed in on this computer
+        </Checkbox>
         <FormError message={failure} />
         <SubmitButton busy={busy}>Log in</SubmitButton>
       </form>
