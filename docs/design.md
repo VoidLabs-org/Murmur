@@ -46,6 +46,10 @@ Dark is the default theme. Both themes use the same token names.
 - The member list has no "Organizers" group until roles exist, only Online and Offline.
 - Profiles have no custom status text, and user settings have no message density option.
 - Avatars show initials until photo uploads exist.
+- Avatars use the accent colours, because the pastel backgrounds in `s04-main` are not tokens.
+- The top of the server rail shows the logo, not a button, until direct messages exist.
+- Until presence exists, the user bar says whether the app is connected, in place of "Online".
+- Until user settings exist, the user bar has a theme switch and Log out in place of the settings button.
 - Invites are codes that people paste, not `murmur.app` links, until a link can open the app.
 - Messages written offline wait as "Sending…" and go out by themselves. "Not sent", with Retry and Delete, shows only if the server rejects a message or it has waited 5 minutes. `s14-st-problems` shows both behaviours for an offline message.
 - Inter is bundled with the app. The design file loads it from Google Fonts, which the app's security policy blocks.

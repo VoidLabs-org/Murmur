@@ -72,7 +72,7 @@ $env:MURMUR_PROFILE = "second"; cargo run -p murmur-desktop
 
 On macOS or Linux, run `MURMUR_PROFILE=second cargo run -p murmur-desktop`. Any name made of letters, digits and dashes works, and each name keeps its own saved sign-in and settings. Release builds ignore `MURMUR_PROFILE`. Development builds never read the release app's saved sign-in: they keep theirs under a name of their own.
 
-To change addresses or log levels, copy `.env.example` to `.env`. If you move the API, change `API_ADDR` and `VITE_API_URL` together. A release build also needs the new address in `connect-src` in `tauri.conf.json`, and fails with a reminder if it is missing.
+To change addresses or log levels, copy `.env.example` to `.env`. If you move the API, change `API_ADDR` and `VITE_API_URL` together, and for the gateway `GATEWAY_ADDR` and `VITE_GATEWAY_URL`. A release build also needs the new address in `connect-src` in `tauri.conf.json`, and fails with a reminder if it is missing.
 
 ## Commands
 

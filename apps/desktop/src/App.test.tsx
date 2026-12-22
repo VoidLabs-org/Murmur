@@ -6,6 +6,7 @@ import { App } from "./App";
 import { SessionProvider } from "./auth/session";
 import { endSession, keychainSettled, request } from "./http";
 import type { SavedSignIn } from "./native";
+import { fakeGateway } from "./testing/socket";
 import { applyTheme } from "./theme";
 
 const user = { id: "u1", username: "ada", display_name: "Ada", email: "ada@example.com" };
@@ -72,6 +73,7 @@ function fakeCore(saved: SavedSignIn | null = null) {
 beforeEach(() => {
   applyTheme("dark");
   fakeCore();
+  fakeGateway();
 });
 
 afterEach(async () => {
@@ -138,11 +140,11 @@ test("the login screen has no forgot password link, and keeps the person signed 
   ).toBe(true);
 });
 
-test("logging in shows who is signed in", async () => {
+test("logging in shows who is signed in in the user bar", async () => {
   fakeApi(() => signedIn());
   await renderApp();
   logIn();
-  expect(await screen.findByText("Signed in as Ada")).toBeTruthy();
+  expect(await screen.findByText("Ada")).toBeTruthy();
   expect(calls[0]).toMatchObject({
     method: "POST",
     path: "/v1/auth/login",
@@ -247,7 +249,7 @@ test("registering signs the person in", async () => {
   openRegister();
   fillRegisterForm();
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
-  expect(await screen.findByText("Signed in as Ada")).toBeTruthy();
+  expect(await screen.findByText("Ada")).toBeTruthy();
   expect(calls[0]).toMatchObject({
     path: "/v1/auth/register",
     body: {
@@ -336,7 +338,7 @@ test("many requests that need a refresh share one refresh", async () => {
   });
   await renderApp();
   logIn();
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
 
   await Promise.all([1, 2, 3, 4].map((n) => request("GET", `/v1/thing/${n}`)));
 
@@ -368,7 +370,7 @@ test("a request that fails to refresh because the token was rejected ends the se
   });
   await renderApp();
   logIn();
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
   await expect(request("GET", "/v1/users/@me")).rejects.toMatchObject({ status: 401 });
   expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeTruthy();
 });
@@ -410,7 +412,7 @@ test("a logout the server could not complete leaves the person signed in, and sa
   logIn();
   fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
   expect(await screen.findByText(/You are still signed in/)).toBeTruthy();
-  expect(screen.getByText("Signed in as Ada")).toBeTruthy();
+  expect(screen.getByText("Ada")).toBeTruthy();
 });
 
 test("a refresh that finishes after logging out does not bring the session back", async () => {
@@ -428,7 +430,7 @@ test("a refresh that finishes after logging out does not bring the session back"
   });
   await renderApp();
   logIn();
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
 
   const pending = request("GET", "/v1/thing").catch(() => {});
   await waitFor(() => {
@@ -461,7 +463,7 @@ test("keeping the person signed in saves the refresh token, never the access tok
   fakeApi(() => signedIn("access-1", "refresh-1"));
   await renderApp();
   logIn();
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
   await keychainSettled();
   expect(keychain).toEqual({ refresh_token: "refresh-1", display_name: "Ada" });
   expect(JSON.stringify(sentToCore)).not.toContain("access-1");
@@ -472,7 +474,7 @@ test("without the box ticked, nothing is saved", async () => {
   await renderApp();
   uncheckKeepSignedIn();
   logIn();
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
   await keychainSettled();
   expect(keychain).toBeNull();
   expect(JSON.stringify(sentToCore)).not.toContain("refresh-1");
@@ -484,7 +486,7 @@ test("registering keeps the session in memory only", async () => {
   openRegister();
   fillRegisterForm();
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
   await keychainSettled();
   expect(keychain).toBeNull();
 });
@@ -498,7 +500,7 @@ test("each new refresh token replaces the saved one", async () => {
   });
   await renderApp();
   logIn();
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
   await request("GET", "/v1/thing");
   await keychainSettled();
   expect(keychain).toEqual({ refresh_token: "new-refresh", display_name: "Ada" });
@@ -523,7 +525,7 @@ test("starting with a saved sign-in shows the restore screen, then signs in", as
   expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
 
   finishRefresh();
-  expect(await screen.findByText("Signed in as Ada L.")).toBeTruthy();
+  expect(await screen.findByText("Ada L.")).toBeTruthy();
   expect(calls.map((call) => [call.path, call.authorization])).toEqual([
     ["/v1/auth/refresh", null],
     ["/v1/users/@me", "Bearer new-access"],
@@ -581,7 +583,7 @@ test("starting offline keeps the saved sign-in and tries again", async () => {
   expect(keychain).toEqual(saved());
 
   online = true;
-  expect(await screen.findByText("Signed in as Ada", {}, { timeout: 3000 })).toBeTruthy();
+  expect(await screen.findByText("Ada", {}, { timeout: 3000 })).toBeTruthy();
 });
 
 test("losing the connection after the refresh never sends the spent token again", async () => {
@@ -596,7 +598,7 @@ test("losing the connection after the refresh never sends the spent token again"
     return Response.json(user);
   });
   startApp();
-  expect(await screen.findByText("Signed in as Ada", {}, { timeout: 3000 })).toBeTruthy();
+  expect(await screen.findByText("Ada", {}, { timeout: 3000 })).toBeTruthy();
   expect(calls.filter((call) => call.path === "/v1/auth/refresh")).toHaveLength(1);
 });
 
@@ -620,13 +622,13 @@ test("logging out offline forgets the saved sign-in, and says the session goes o
   );
   await renderApp();
   logIn();
-  await screen.findByText("Signed in as Ada");
+  await screen.findByText("Ada");
   await keychainSettled();
   expect(keychain).not.toBeNull();
   online = false;
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   expect(await screen.findByText(/will not keep you signed in/)).toBeTruthy();
-  expect(screen.getByText("Signed in as Ada")).toBeTruthy();
+  expect(screen.getByText("Ada")).toBeTruthy();
   await keychainSettled();
   expect(keychain).toBeNull();
 });
@@ -681,5 +683,5 @@ test("without a keychain, as in a browser tab, the app starts at the login scree
   fakeApi(() => signedIn());
   await renderApp();
   logIn();
-  expect(await screen.findByText("Signed in as Ada")).toBeTruthy();
+  expect(await screen.findByText("Ada")).toBeTruthy();
 });
