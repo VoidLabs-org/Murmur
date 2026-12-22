@@ -144,8 +144,20 @@ export async function request<T>(method: string, path: string, options: Options 
   return (await response.json()) as T;
 }
 
-// A function, so that the type checker does not assume that `tokens` kept its value over an await.
-function currentAccessToken(): Secret | undefined {
+/**
+ * Gets a new access token after the gateway refused this one. If the refresh token is rejected,
+ * the session ends and the login screen shows.
+ */
+export async function renewAccessToken(refused: Secret): Promise<void> {
+  // Another request may have refreshed already: then the new token is all that is needed.
+  if (tokens && tokens.access === refused) await refreshTokens();
+}
+
+/**
+ * The access token, for the gateway's `IDENTIFY`. Undefined when signed out. A function, so that
+ * the type checker does not assume that `tokens` kept its value over an await.
+ */
+export function currentAccessToken(): Secret | undefined {
   return tokens?.access;
 }
 

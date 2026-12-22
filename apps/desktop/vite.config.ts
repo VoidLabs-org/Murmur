@@ -9,10 +9,12 @@ import tauri from "./src-tauri/tauri.conf.json";
 const envDir = "../..";
 
 export default defineConfig(({ command, mode }) => {
-  const apiUrl = loadEnv(mode, envDir).VITE_API_URL;
+  const env = loadEnv(mode, envDir);
   const allowed = tauri.app.security.csp["connect-src"].split(" ");
-  if (command === "build" && apiUrl && !allowed.includes(apiUrl)) {
-    throw new Error(`Add ${apiUrl} to connect-src in tauri.conf.json, or the app cannot reach it.`);
+  for (const url of [env.VITE_API_URL, env.VITE_GATEWAY_URL]) {
+    if (command === "build" && url && !allowed.includes(url)) {
+      throw new Error(`Add ${url} to connect-src in tauri.conf.json, or the app cannot reach it.`);
+    }
   }
 
   return {
