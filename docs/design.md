@@ -40,6 +40,7 @@ Dark is the default theme. Both themes use the same token names.
 - The register screen needs a **username** field, which `s02-register` does not draw. The display name field stays, and login is still by email.
 - The register screen has no "I agree to the Terms and the Privacy Policy" checkbox, because neither document exists.
 - The login screen has no "Forgot password?" link. Password reset needs email, which is not in v1.
+- The restore screen lists only the steps the app takes so far: checking the saved sign-in and loading the account. "Loaded your servers", "Reconnecting" and "Catching up" from `s03-restore` join once the app does them. While the server cannot be reached, it says so under the steps and keeps trying.
 - A control appears only once its feature works. Until then, leave it out: no disabled buttons and no "coming soon" labels.
 - The sidebar shows one flat list under a "Channels" heading until categories exist. `s04-main` groups channels under Info, Craft and Events.
 - The member list has no "Organizers" group until roles exist, only Online and Offline.

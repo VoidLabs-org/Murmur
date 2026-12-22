@@ -3,29 +3,42 @@ import { useState } from "react";
 import { describeFailure } from "./auth/errors";
 import { LoginScreen } from "./auth/LoginScreen";
 import { RegisterScreen } from "./auth/RegisterScreen";
+import { RestoreScreen } from "./auth/RestoreScreen";
 import { useSession } from "./auth/session";
 import { FormError } from "./components/FormError";
 import { Logo } from "./components/Logo";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { ApiError } from "./http";
 
 export function App() {
-  const { user } = useSession();
+  const { status, cancelRestore } = useSession();
   const [screen, setScreen] = useState<"login" | "register">("login");
 
-  if (user) return <SignedIn />;
-  return screen === "login" ? (
-    <LoginScreen
-      onRegister={() => {
-        setScreen("register");
-      }}
-    />
-  ) : (
-    <RegisterScreen
-      onLogin={() => {
-        setScreen("login");
-      }}
-    />
-  );
+  switch (status.kind) {
+    case "starting":
+      // Reading the keychain takes a moment; the restore or login screen follows.
+      return <main className="bg-rail h-screen" />;
+    case "restoring":
+      return (
+        <RestoreScreen name={status.name} problem={status.problem} onSignOut={cancelRestore} />
+      );
+    case "signed-in":
+      return <SignedIn />;
+    case "signed-out":
+      return screen === "login" ? (
+        <LoginScreen
+          onRegister={() => {
+            setScreen("register");
+          }}
+        />
+      ) : (
+        <RegisterScreen
+          onLogin={() => {
+            setScreen("login");
+          }}
+        />
+      );
+  }
 }
 
 /** Placeholder until the main layout exists. */
@@ -38,7 +51,11 @@ function SignedIn() {
     try {
       await logout();
     } catch (error) {
-      setFailure(`You are still signed in. ${describeFailure(error)}`);
+      const offline = error instanceof ApiError && error.status === 0;
+      const kept = offline
+        ? " This computer will not keep you signed in after you close Murmur."
+        : "";
+      setFailure(`You are still signed in. ${describeFailure(error)}${kept}`);
     }
   }
   return (

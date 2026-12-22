@@ -6,6 +6,9 @@ import type {
   Secret,
 } from "@murmur/protocol";
 
+import type { SavedSignIn } from "./native";
+import { forgetSignIn, saveSignIn } from "./native";
+
 const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8080";
 
 /** A REST request that failed. `code` is `null` when no answer came, for example offline. */
@@ -27,22 +30,93 @@ interface Tokens {
   refresh: Secret;
 }
 
-// Tokens live in memory only, so a person stays logged in while the app is open.
+type TokenPair = Pick<AuthResponse, "access_token" | "refresh_token">;
+
+// Tokens live in memory. With "Keep me signed in", the refresh token is also in the keychain,
+// under the name of the person it belongs to, and each new one replaces it there.
 let tokens: Tokens | null = null;
+let savedName: string | null = null;
 let refreshing: Promise<void> | null = null;
 let onSessionEnded: () => void = () => {};
+// Counts sessions, so that a restore still in flight after signing out does not bring one back.
+let generation = 0;
+// Keychain writes run one after another, so an older token never overwrites a newer one and
+// forgetting is never overtaken by a save queued before it.
+let keychain: Promise<void> = Promise.resolve();
 
 /** Calls `listener` when the refresh token is rejected, so the app can show the login screen. */
 export function setSessionEndedListener(listener: () => void): void {
   onSessionEnded = listener;
 }
 
-export function storeTokens(response: Pick<AuthResponse, "access_token" | "refresh_token">): void {
-  tokens = { access: response.access_token, refresh: response.refresh_token };
+/**
+ * Starts a session. With `keepAs`, the person's display name, the refresh token is saved in the
+ * keychain; without it, any saved sign-in is forgotten and the session lasts while the app runs.
+ */
+export function startSession(pair: TokenPair, keepAs: string | null): void {
+  generation += 1;
+  setTokens(pair);
+  savedName = keepAs;
+  if (keepAs === null) queueKeychain(forgetSignIn);
+  else save();
 }
 
-export function forgetTokens(): void {
+/** Signs in again with a saved refresh token. A rejected one is forgotten. */
+export async function resumeSession(saved: SavedSignIn): Promise<void> {
+  const started = generation;
+  const response = await send("POST", "/v1/auth/refresh", { refresh_token: saved.refresh_token });
+  // Read the whole reply before checking, so that signing out meanwhile is never missed.
+  const fresh = response.ok ? ((await response.json()) as RefreshResponse) : null;
+  if (generation !== started) throw new ApiError(0, null, "Signed out while restoring.");
+  if (fresh) {
+    setTokens(fresh);
+    savedName = saved.display_name;
+    save();
+    return;
+  }
+  if (response.status === 401) queueKeychain(forgetSignIn);
+  throw await toError(response);
+}
+
+/** Updates the name saved with the sign-in, for the next restore screen. */
+export function setSavedName(name: string): void {
+  if (savedName === null || savedName === name) return;
+  savedName = name;
+  save();
+}
+
+/** Forgets the saved sign-in and saves no new one; the session goes on while the app runs. */
+export function forgetSavedSignIn(): void {
+  savedName = null;
+  queueKeychain(forgetSignIn);
+}
+
+/** Ends the session in this app and forgets the saved sign-in, without asking the server. */
+export function endSession(): void {
+  generation += 1;
   tokens = null;
+  savedName = null;
+  queueKeychain(forgetSignIn);
+}
+
+/** Resolves once every keychain write so far has finished. */
+export function keychainSettled(): Promise<void> {
+  return keychain;
+}
+
+function setTokens(pair: TokenPair): void {
+  tokens = { access: pair.access_token, refresh: pair.refresh_token };
+}
+
+function save(): void {
+  if (!tokens || savedName === null) return;
+  const signIn: SavedSignIn = { refresh_token: tokens.refresh, display_name: savedName };
+  queueKeychain(() => saveSignIn(signIn));
+}
+
+function queueKeychain(write: () => Promise<void>): void {
+  // Without a keychain, as in a browser tab, the session still works for as long as the app runs.
+  keychain = keychain.then(write).catch(() => {});
 }
 
 interface Options {
@@ -91,15 +165,17 @@ async function doRefresh(): Promise<void> {
   if (!tokens) return;
   const sent = tokens.refresh;
   const response = await send("POST", "/v1/auth/refresh", { refresh_token: sent });
+  const fresh = response.ok ? ((await response.json()) as RefreshResponse) : null;
   // The person may have logged out, or in again, while this was in flight. Then it is stale.
+  // Checked after reading the reply, so that nothing can change between the check and the save.
   const stale = currentRefreshToken() !== sent;
-  if (response.ok) {
+  if (fresh) {
     if (stale) return;
-    const fresh = (await response.json()) as RefreshResponse;
-    tokens = { access: fresh.access_token, refresh: fresh.refresh_token };
+    setTokens(fresh);
+    save();
   } else if (response.status === 401) {
     if (stale) return;
-    tokens = null;
+    endSession();
     onSessionEnded();
   } else {
     // A refusal such as a rate limit does not end the session: the caller gets that error.
