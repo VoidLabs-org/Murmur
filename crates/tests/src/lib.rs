@@ -21,9 +21,9 @@ use futures_util::{SinkExt, StreamExt};
 use murmur_common::{config::RedisSettings, http::serve_until};
 use murmur_db::PgPool;
 use murmur_protocol::{
-    AuthResponse, ClientFrame, ClientOp, CreateServerRequest, ErrorCode, ErrorResponse,
-    GatewayFrame, LoginRequest, RefreshRequest, RefreshResponse, RegisterRequest, Secret,
-    ServerWithChannels,
+    AuthResponse, ClientFrame, ClientOp, CreateInviteRequest, CreateServerRequest, ErrorCode,
+    ErrorResponse, GatewayFrame, Invite, LoginRequest, RefreshRequest, RefreshResponse,
+    RegisterRequest, Secret, SendMessageRequest, ServerWithChannels,
 };
 use reqwest::{Response, StatusCode};
 use tokio::{
@@ -299,6 +299,77 @@ pub async fn create_server_ok(
     let response = create_server(murmur, access_token, name).await;
     assert_eq!(response.status(), StatusCode::CREATED, "{name:?}");
     response.json().await.expect("a server and its channels")
+}
+
+pub async fn invite_request(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    server_id: Uuid,
+    request: &CreateInviteRequest,
+) -> Response {
+    murmur
+        .http
+        .post(format!(
+            "http://{}/v1/servers/{server_id}/invites",
+            murmur.api
+        ))
+        .bearer_auth(auth.access_token.expose())
+        .json(request)
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+/// Creates an invite that must be accepted.
+pub async fn create_invite(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    server_id: Uuid,
+    request: &CreateInviteRequest,
+) -> Invite {
+    let response = invite_request(murmur, auth, server_id, request).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.expect("an invite")
+}
+
+pub async fn accept(murmur: &Murmur, auth: &AuthResponse, code: &str) -> Response {
+    murmur
+        .http
+        .post(format!("http://{}/v1/invites/{code}/accept", murmur.api))
+        .bearer_auth(auth.access_token.expose())
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+/// Joins with an invite that must work.
+pub async fn accept_ok(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    invite: &Invite,
+) -> ServerWithChannels {
+    let response = accept(murmur, auth, invite.code.expose()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.expect("a server and its channels")
+}
+
+pub async fn send_message(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    channel_id: Uuid,
+    request: &SendMessageRequest,
+) -> Response {
+    murmur
+        .http
+        .post(format!(
+            "http://{}/v1/channels/{channel_id}/messages",
+            murmur.api
+        ))
+        .bearer_auth(auth.access_token.expose())
+        .json(request)
+        .send()
+        .await
+        .expect("the API should answer")
 }
 
 /// Checks that a reply is this error, in the shape every route shares.

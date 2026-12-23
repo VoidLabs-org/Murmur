@@ -23,16 +23,55 @@ impl ServerRole {
         )
         .fetch_optional(db)
         .await?;
-        Ok(owner_id.map(|owner_id| {
-            if owner_id == user_id {
-                Self::Owner
-            } else {
-                Self::Member
-            }
-        }))
+        Ok(owner_id.map(|owner_id| Self::of(user_id, owner_id)))
+    }
+
+    fn of(user_id: Uuid, owner_id: Uuid) -> Self {
+        if owner_id == user_id {
+            Self::Owner
+        } else {
+            Self::Member
+        }
     }
 
     pub fn can_create_invites(self) -> bool {
         self == Self::Owner
+    }
+}
+
+/// What a user may do in one channel of a server they belong to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelPermissions {
+    pub role: ServerRole,
+}
+
+impl ChannelPermissions {
+    /// Reads the user's permissions, or `None` if the channel does not exist or they are not a
+    /// member of its server. Treat both as "not found", so that a stranger cannot tell them apart.
+    pub async fn find(db: &PgPool, channel_id: Uuid, user_id: Uuid) -> sqlx::Result<Option<Self>> {
+        let owner_id = sqlx::query_scalar!(
+            "SELECT servers.owner_id
+             FROM channels
+             JOIN members ON members.server_id = channels.server_id AND members.user_id = $2
+             JOIN servers ON servers.id = channels.server_id
+             WHERE channels.id = $1",
+            channel_id,
+            user_id,
+        )
+        .fetch_optional(db)
+        .await?;
+        Ok(owner_id.map(|owner_id| Self {
+            role: ServerRole::of(user_id, owner_id),
+        }))
+    }
+
+    /// Every member can read every channel until roles exist.
+    pub fn can_read_messages(self) -> bool {
+        true
+    }
+
+    /// Every member can write in every channel until roles exist.
+    pub fn can_send_messages(self) -> bool {
+        true
     }
 }

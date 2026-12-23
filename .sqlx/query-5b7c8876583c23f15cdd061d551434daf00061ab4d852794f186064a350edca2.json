@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT servers.owner_id\n             FROM channels\n             JOIN members ON members.server_id = channels.server_id AND members.user_id = $2\n             JOIN servers ON servers.id = channels.server_id\n             WHERE channels.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "servers",
+            "name": "owner_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5b7c8876583c23f15cdd061d551434daf00061ab4d852794f186064a350edca2"
+}
