@@ -12,6 +12,14 @@ pub struct RedisSettings {
     pub key_prefix: String,
 }
 
+/// Reads `REDIS_URL`. The API and gateway share the prefix too, or events would not arrive.
+pub fn redis() -> anyhow::Result<RedisSettings> {
+    Ok(RedisSettings {
+        url: required("REDIS_URL")?.into(),
+        key_prefix: "murmur:".to_owned(),
+    })
+}
+
 /// Reads a setting that has no default.
 pub fn required(key: &str) -> anyhow::Result<String> {
     env::var(key).with_context(|| format!("{key} must be set, see .env.example"))

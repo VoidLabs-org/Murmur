@@ -65,6 +65,19 @@ impl ChannelPermissions {
         }))
     }
 
+    /// Lists every channel whose messages the user can read, by the same rules as
+    /// [`Self::can_read_messages`].
+    pub async fn readable_channels(db: &PgPool, user_id: Uuid) -> sqlx::Result<Vec<Uuid>> {
+        sqlx::query_scalar!(
+            "SELECT channels.id
+             FROM members JOIN channels ON channels.server_id = members.server_id
+             WHERE members.user_id = $1",
+            user_id,
+        )
+        .fetch_all(db)
+        .await
+    }
+
     /// Every member can read every channel until roles exist.
     pub fn can_read_messages(self) -> bool {
         true

@@ -3,7 +3,7 @@ use murmur_protocol::{
 };
 use murmur_tests::{
     Murmur, Setup, accept_ok, ada, assert_error, create_invite, create_server_ok, grace,
-    register_ok, send_message,
+    register_ok, send_message, send_ok,
 };
 use reqwest::{Response, StatusCode};
 use sqlx::PgPool;
@@ -17,12 +17,6 @@ async fn send(murmur: &Murmur, auth: &AuthResponse, channel_id: Uuid, content: &
         reply_to_id: None,
     };
     send_message(murmur, auth, channel_id, &request).await
-}
-
-async fn send_ok(murmur: &Murmur, auth: &AuthResponse, channel_id: Uuid, content: &str) -> Message {
-    let response = send(murmur, auth, channel_id, content).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.expect("a message")
 }
 
 /// Reads the history with this query string.

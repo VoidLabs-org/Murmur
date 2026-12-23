@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::{Json, Router, routing::get};
 use murmur_auth::AccessTokenChecker;
-use murmur_common::http::with_json_errors;
+use murmur_common::{events::Subscriber, http::with_json_errors};
 use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::trace::TraceLayer;
@@ -18,14 +18,17 @@ pub use settings::Settings;
 struct AppState {
     db: PgPool,
     access_tokens: AccessTokenChecker,
+    events: Subscriber,
     settings: Settings,
 }
 
-/// Returns the routes to serve. It never applies migrations: only the API does.
+/// Returns the routes to serve. Call it inside a Tokio runtime. It never applies migrations: only
+/// the API does.
 pub fn app(db: PgPool, settings: Settings) -> anyhow::Result<Router> {
     let state = AppState {
         db,
         access_tokens: AccessTokenChecker::new(&settings.signing_secret)?,
+        events: Subscriber::new(&settings.redis)?,
         settings,
     };
     let routes = Router::new()
@@ -49,6 +52,7 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, StatusCode},
     };
+    use murmur_common::config::RedisSettings;
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
@@ -57,8 +61,12 @@ mod tests {
     #[tokio::test]
     async fn health_reports_ok() {
         let request = Request::get("/health").body(Body::empty()).unwrap();
-        let settings = Settings::new("a-signing-secret-that-only-tests-use".into());
-        // The database is never reached.
+        // Neither Redis nor the database is ever reached.
+        let redis = RedisSettings {
+            url: "redis://unused".into(),
+            key_prefix: String::new(),
+        };
+        let settings = Settings::new("a-signing-secret-that-only-tests-use".into(), redis);
         let db = PgPool::connect_lazy("postgres://unused").unwrap();
         let router = app(db, settings).unwrap();
         let response = router.oneshot(request).await.unwrap();

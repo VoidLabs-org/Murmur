@@ -18,7 +18,7 @@ use axum::{
     routing::{get, post},
 };
 use murmur_auth::Auth;
-use murmur_common::http::with_json_errors;
+use murmur_common::{events::Publisher, http::with_json_errors};
 use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -42,6 +42,7 @@ struct AppState {
     db: PgPool,
     auth: Arc<Auth>,
     rate_limits: Arc<RateLimits>,
+    events: Arc<Publisher>,
     max_servers_per_user: u32,
     max_members_per_server: u32,
 }
@@ -58,6 +59,7 @@ impl AppState {
             db,
             auth: Arc::new(auth),
             rate_limits: Arc::new(RateLimits::new(settings)?),
+            events: Arc::new(Publisher::new(&settings.redis)?),
             max_servers_per_user: settings.max_servers_per_user,
             max_members_per_server: settings.max_members_per_server,
         })
