@@ -13,12 +13,16 @@
 //! ```
 
 pub mod logs;
+pub mod redis_proxy;
 
 use std::{env, time::Duration};
 
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
-use murmur_common::{config::RedisSettings, http::serve_until};
+use murmur_common::{
+    config::RedisSettings,
+    http::{TaskTracker, serve_until},
+};
 use murmur_db::PgPool;
 use murmur_protocol::{
     AuthResponse, ClientFrame, ClientOp, CreateInviteRequest, CreateServerRequest, ErrorCode,
@@ -62,16 +66,17 @@ impl Setup {
 
     /// Starts both services on random ports. They stop when the test ends.
     pub async fn start(self) -> Murmur {
-        let api = murmur_api::app(self.db.clone(), self.api)
+        let background = TaskTracker::new();
+        let api = murmur_api::app(self.db.clone(), self.api, background.clone())
             .await
             .expect("the API should start");
-        let api = Service::start(api).await;
+        let api = Service::start(api, background).await;
         let gateway = start_gateway(&self.db, &self.gateway).await;
         Murmur {
             http: reqwest::Client::new(),
             api: api.addr.clone(),
             gateway: gateway.addr.clone(),
-            _api_service: api,
+            api_service: api,
             gateway_service: gateway,
             db: self.db,
             gateway_settings: self.gateway,
@@ -82,7 +87,7 @@ impl Setup {
 async fn start_gateway(db: &PgPool, settings: &murmur_gateway::Settings) -> Service {
     let gateway =
         murmur_gateway::app(db.clone(), settings.clone()).expect("the gateway should start");
-    Service::start(gateway).await
+    Service::start(gateway, TaskTracker::new()).await
 }
 
 /// The running services.
@@ -92,7 +97,7 @@ pub struct Murmur {
     pub api: String,
     /// The gateway's address, as `127.0.0.1:port`.
     pub gateway: String,
-    _api_service: Service,
+    api_service: Service,
     gateway_service: Service,
     db: PgPool,
     gateway_settings: murmur_gateway::Settings,
@@ -106,12 +111,12 @@ impl Murmur {
 
     /// Asks the gateway to stop, and fails if open connections hold it up.
     pub async fn stop_gateway(self) {
-        let Service { stop, stopped, .. } = self.gateway_service;
-        stop.send(()).expect("the gateway should be running");
-        timeout(PATIENCE, stopped)
-            .await
-            .expect("the gateway should stop")
-            .expect("the gateway should not panic");
+        self.gateway_service.stop().await;
+    }
+
+    /// Asks the API to stop, and returns once it has.
+    pub async fn stop_api(self) {
+        self.api_service.stop().await;
     }
 }
 
@@ -128,7 +133,15 @@ pub struct Service {
 }
 
 impl Service {
-    async fn start(router: Router) -> Self {
+    async fn stop(self) {
+        self.stop.send(()).expect("the service should be running");
+        timeout(PATIENCE, self.stopped)
+            .await
+            .expect("the service should stop")
+            .expect("the service should not panic");
+    }
+
+    async fn start(router: Router, background: TaskTracker) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("a free port should exist");
@@ -140,7 +153,7 @@ impl Service {
         // Longer than a test waits, so that a service that only stops by force fails the test.
         let drain_limit = PATIENCE * 2;
         let stopped = tokio::spawn(async move {
-            serve_until(listener, router, shutdown, drain_limit)
+            serve_until(listener, router, background, shutdown, drain_limit)
                 .await
                 .expect("the service should not fail");
         });

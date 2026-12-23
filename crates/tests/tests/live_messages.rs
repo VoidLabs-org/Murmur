@@ -1,6 +1,6 @@
 //! Messages arriving on open connections.
 
-use std::{env, time::Duration};
+use std::{env, pin::pin, time::Duration};
 
 use murmur_protocol::{
     AuthResponse, CreateInviteRequest, GatewayFrame, GatewayOp, Message, SendMessageRequest,
@@ -174,6 +174,37 @@ async fn a_message_is_announced_even_if_its_sender_hangs_up(db: PgPool) {
         panic!("expected MESSAGE_CREATE, got {event:?}");
     };
     assert_eq!(message.content.expose(), "Bye!");
+}
+
+#[sqlx::test(migrations = false)]
+async fn stopping_the_api_waits_for_a_message_whose_sender_hung_up(db: PgPool) {
+    let murmur = Setup::new(db.clone()).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let mut transaction = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE messages IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    tokio::select! {
+        _ = send_ok(&murmur, &ada, server.channels[0].id, "Bye!") => panic!("it cannot be saved yet"),
+        () = wait_for_blocked_query(&db) => {}
+    }
+
+    let mut stopping = pin!(murmur.stop_api());
+    let waited = timeout(Duration::from_millis(500), &mut stopping).await;
+    assert!(
+        waited.is_err(),
+        "the API stopped without saving the message"
+    );
+    transaction.rollback().await.unwrap();
+    stopping.await;
+
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM messages")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(saved, 1);
 }
 
 /// Returns how many subscribers Redis has for each topic under this prefix.

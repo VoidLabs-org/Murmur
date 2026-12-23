@@ -40,10 +40,18 @@ pub async fn send(
     }
     let JsonBody(request) = JsonBody::<SendMessageRequest>::from_request(request, &state).await?;
     let message = NewMessage::parse(request).map_err(ApiError::validation_failed)?;
-    let saved = save_and_publish(state.db, state.events, channel_id, access.user_id, message);
+    let saved = save_and_publish(
+        state.db.clone(),
+        state.events.clone(),
+        channel_id,
+        access.user_id,
+        message,
+    );
     // A task of its own, because a client that hangs up stops this handler. A message saved but not
     // published would never appear live, not even when the client sends it again.
-    let sent = tokio::spawn(saved.in_current_span())
+    let sent = state
+        .background
+        .spawn(saved.in_current_span())
         .await??
         .ok_or_else(ApiError::not_found)?;
     let status = if sent.is_new {

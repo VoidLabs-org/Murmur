@@ -6,8 +6,8 @@ use tokio::{sync::Mutex, time::timeout};
 
 use crate::config::RedisSettings;
 
-/// How long one step may wait for Redis, so that a Redis that hangs cannot hold requests up.
-const REDIS_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a request may wait for Redis, so that a Redis that hangs cannot hold requests up.
+const REQUEST_LIMIT: Duration = Duration::from_millis(500);
 
 /// One connection that many requests share. It opens on first use, so a service can start while
 /// Redis is down, and opens again after a failure.
@@ -32,7 +32,7 @@ impl RedisConnection {
     pub async fn query<T: FromRedisValue>(&self, commands: &Pipeline) -> anyhow::Result<T> {
         let result =
             async { anyhow::Ok(commands.query_async(&mut self.connection().await?).await?) };
-        let result = in_time(result).await;
+        let result = in_time(REQUEST_LIMIT, result).await;
         if result.is_err() {
             // The next request connects again, whatever went wrong. If the lock is taken, another
             // request is already doing so.
@@ -56,11 +56,12 @@ impl RedisConnection {
     }
 }
 
-/// Runs one step, or returns an error if it takes too long.
+/// Runs one step, or returns an error if it takes longer than `limit`.
 pub(crate) async fn in_time<T, E: Into<anyhow::Error>>(
+    limit: Duration,
     step: impl Future<Output = Result<T, E>>,
 ) -> anyhow::Result<T> {
-    timeout(REDIS_TIMEOUT, step)
+    timeout(limit, step)
         .await
         .map_err(|_| anyhow!("Redis took too long to answer"))?
         .map_err(Into::into)

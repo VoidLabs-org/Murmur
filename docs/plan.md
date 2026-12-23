@@ -227,6 +227,7 @@ Logging out closes only the connections of that session. An access token that ex
 - The gateway keeps each gateway session in its memory for 2 minutes after the connection drops, with up to 1,000 events ([ADR 0005](adr/0005-missed-events-in-gateway-memory.md)). A `RESUME` inside both limits replays the missed events in order; otherwise the client gets `INVALID_SESSION`.
 - After `INVALID_SESSION` the client drops its cached messages, identifies again and loads the newest 50 of the open channel. Other channels reload when opened. Fetching only newer messages would miss edits and deletes.
 - A gateway that loses its Redis connection may have missed events, so it ends all its gateway sessions.
+- Messages sent at the same moment can arrive in another order than their IDs, because they are published after the commit. The client sorts them by ID, and never uses the last live message as an `after` cursor.
 - Each connection has a bounded outgoing queue. A client that cannot keep up is disconnected with `TooSlow` instead of slowing the gateway.
 - Events are filtered per user: the gateway only sends events for channels the user has permission to view.
 - Payloads start as JSON for easy debugging; a binary encoding such as MessagePack can be negotiated later via a query parameter.

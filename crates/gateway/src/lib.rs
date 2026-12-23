@@ -28,7 +28,7 @@ pub fn app(db: PgPool, settings: Settings) -> anyhow::Result<Router> {
     let state = AppState {
         db,
         access_tokens: AccessTokenChecker::new(&settings.signing_secret)?,
-        events: Subscriber::new(&settings.redis)?,
+        events: Subscriber::new(&settings.redis, settings.redis_check_interval)?,
         settings,
     };
     let routes = Router::new()
