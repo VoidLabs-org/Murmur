@@ -60,7 +60,7 @@ pub struct Sent {
 }
 
 /// Saves a message, unless its author already sent one with the same nonce to this channel. Either
-/// way it returns the saved message, or `None` if the channel was deleted meanwhile.
+/// way it returns the saved message, or `None` if the channel does not exist.
 ///
 /// Check first that the author can send messages in the channel.
 pub async fn send(
@@ -69,31 +69,34 @@ pub async fn send(
     author_id: Uuid,
     message: NewMessage,
 ) -> sqlx::Result<Option<Sent>> {
-    // When another request with this nonce is saving its message, this waits until it is done.
+    let mut transaction = db.begin().await?;
+    // Messages of a channel are saved one at a time, so that they commit in the order of their IDs.
+    // Otherwise a message could appear after a newer one, and a client paging with `after` would
+    // miss it. The lock is held only for one insert, so waiting for it is short. It also keeps the
+    // channel from being deleted meanwhile.
+    let locked = sqlx::query!(
+        "SELECT id FROM channels WHERE id = $1 FOR NO KEY UPDATE",
+        channel_id,
+    )
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if locked.is_none() {
+        return Ok(None);
+    }
+    // Postgres makes the ID once the lock is held, so that the clocks of API instances cannot
+    // disagree about the order.
     let inserted = sqlx::query!(
         "INSERT INTO messages (id, channel_id, author_id, content, nonce)
-         VALUES ($1, $2, $3, $4, $5)
+         VALUES (uuidv7(), $1, $2, $3, $4)
          ON CONFLICT (channel_id, author_id, nonce) DO NOTHING",
-        Uuid::now_v7(),
         channel_id,
         author_id,
         message.content.expose(),
         message.nonce,
     )
-    .execute(db)
-    .await;
-    let inserted = match inserted {
-        Ok(inserted) => inserted,
-        // The channel no longer exists.
-        Err(error)
-            if error
-                .as_database_error()
-                .is_some_and(|error| error.is_foreign_key_violation()) =>
-        {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
-    };
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
 
     // A separate statement, so that it sees a message that another request saved meanwhile.
     let saved = sqlx::query_as!(
