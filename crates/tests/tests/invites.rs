@@ -5,10 +5,11 @@ use std::{
 
 use murmur_protocol::{
     AuthResponse, CreateInviteRequest, ErrorCode, ErrorResponse, GatewayOp, Invite, InviteExpiry,
-    RegisterRequest, ServerList, ServerWithChannels,
+    RegisterRequest, ServerList,
 };
 use murmur_tests::{
-    GatewayClient, Murmur, Setup, ada, assert_error, create_server_ok, grace, register_ok,
+    GatewayClient, Murmur, Setup, accept, accept_ok, ada, assert_error, create_invite,
+    create_server_ok, grace, invite_request, register_ok,
 };
 use reqwest::{Response, StatusCode};
 use sqlx::PgPool;
@@ -41,46 +42,6 @@ fn setup(db: PgPool) -> Setup {
     setup
 }
 
-async fn invite_request(
-    murmur: &Murmur,
-    auth: &AuthResponse,
-    server_id: Uuid,
-    request: &CreateInviteRequest,
-) -> Response {
-    murmur
-        .http
-        .post(format!(
-            "http://{}/v1/servers/{server_id}/invites",
-            murmur.api
-        ))
-        .bearer_auth(auth.access_token.expose())
-        .json(request)
-        .send()
-        .await
-        .expect("the API should answer")
-}
-
-async fn create_invite(
-    murmur: &Murmur,
-    auth: &AuthResponse,
-    server_id: Uuid,
-    request: &CreateInviteRequest,
-) -> Invite {
-    let response = invite_request(murmur, auth, server_id, request).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.expect("an invite")
-}
-
-async fn accept(murmur: &Murmur, auth: &AuthResponse, code: &str) -> Response {
-    murmur
-        .http
-        .post(format!("http://{}/v1/invites/{code}/accept", murmur.api))
-        .bearer_auth(auth.access_token.expose())
-        .send()
-        .await
-        .expect("the API should answer")
-}
-
 /// Accepts from a spawned task, which cannot borrow the test's values.
 fn spawn_accept(
     requests: &mut JoinSet<Response>,
@@ -97,12 +58,6 @@ fn spawn_accept(
         ))
         .bearer_auth(auth.access_token.expose());
     requests.spawn(async move { request.send().await.expect("the API should answer") });
-}
-
-async fn accept_ok(murmur: &Murmur, auth: &AuthResponse, invite: &Invite) -> ServerWithChannels {
-    let response = accept(murmur, auth, invite.code.expose()).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    response.json().await.expect("a server and its channels")
 }
 
 async fn servers_of(murmur: &Murmur, auth: &AuthResponse) -> Vec<Uuid> {

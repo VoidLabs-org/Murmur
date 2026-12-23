@@ -256,8 +256,11 @@ pub struct OriginalMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts", optional_fields)]
 pub struct SendMessageRequest {
+    /// 1 to 4,000 characters, not all of them spaces. A character is a code point, which is what
+    /// `Array.from(text).length` counts.
     pub content: MessageText,
-    /// A random UUID for each new message. Trying again with the same one never sends it twice.
+    /// A random UUID for each new message. Trying again with the same one never sends it twice:
+    /// the reply is then 200 with the saved message, instead of 201.
     pub nonce: Uuid,
     /// A message in the same channel.
     #[serde(skip_serializing_if = "Option::is_none")]

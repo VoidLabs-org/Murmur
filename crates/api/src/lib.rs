@@ -2,6 +2,7 @@
 
 mod auth;
 mod json;
+mod messages;
 mod page;
 mod rate_limits;
 mod servers;
@@ -84,6 +85,10 @@ fn router(state: AppState) -> Router {
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/users/@me", get(users::me))
         .route("/v1/servers", get(servers::list).post(servers::create))
+        .route(
+            "/v1/channels/{id}/messages",
+            get(messages::history).post(messages::send),
+        )
         .route("/v1/servers/{id}/invites", post(servers::create_invite))
         .route("/v1/invites/{code}/accept", post(servers::accept_invite))
         .with_state(state);

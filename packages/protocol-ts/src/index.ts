@@ -207,9 +207,15 @@ original: OriginalMessage | null, };
  */
 export type Secret = string;
 
-export type SendMessageRequest = { content: MessageText, 
+export type SendMessageRequest = { 
 /**
- * A random UUID for each new message. Trying again with the same one never sends it twice.
+ * 1 to 4,000 characters, not all of them spaces. A character is a code point, which is what
+ * `Array.from(text).length` counts.
+ */
+content: MessageText, 
+/**
+ * A random UUID for each new message. Trying again with the same one never sends it twice:
+ * the reply is then 200 with the saved message, instead of 201.
  */
 nonce: string, 
 /**
