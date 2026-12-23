@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    convert::Infallible,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::anyhow;
 use axum::{
@@ -9,8 +14,11 @@ use axum::{
     },
     response::Response,
 };
-use murmur_common::error::ApiError;
-use murmur_db::{servers, users};
+use murmur_common::{
+    error::ApiError,
+    events::{Listener, Topic},
+};
+use murmur_db::{PgPool, permissions::ChannelPermissions, servers, users};
 use murmur_protocol::{
     ClientFrame, ClientOp, CloseCode, ErrorCode, GatewayFrame, GatewayOp, Secret,
 };
@@ -91,6 +99,12 @@ enum End {
     Failed(anyhow::Error),
 }
 
+impl From<murmur_db::Error> for End {
+    fn from(error: murmur_db::Error) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
 /// Takes the client through the whole protocol until the connection has to end.
 async fn serve(socket: &mut WebSocket, state: &AppState) -> Result<Infallible, End> {
     let settings = &state.settings;
@@ -101,15 +115,18 @@ async fn serve(socket: &mut WebSocket, state: &AppState) -> Result<Infallible, E
         .unwrap_or(Err(End::Close(CloseCode::NotIdentified)))?;
     // Checked only here, so a token that expires or a logout later does not close the connection.
     // The socket is not read meanwhile, so a stalled database must not hold the connection.
-    let ready = timeout(settings.ready_timeout, prepare_ready(state, &token))
+    let (ready, mut events) = timeout(settings.ready_timeout, prepare_ready(state, &token))
         .await
         .unwrap_or_else(|_| Err(End::Failed(anyhow!("preparing READY took too long"))))?;
     drop(token);
 
     let mut deadline = Instant::now() + settings.heartbeat_timeout;
-    before(deadline, send(socket, Some(1), ready)).await?;
+    // `READY` is the first event of the gateway session.
+    let mut seq = 1;
+    before(deadline, send(socket, Some(seq), ready)).await?;
     loop {
-        before(deadline, answer_heartbeat(socket)).await?;
+        let heartbeat = pass_on_events_until_heartbeat(socket, &mut events, &mut seq);
+        before(deadline, heartbeat).await?;
         deadline = Instant::now() + settings.heartbeat_timeout;
     }
 }
@@ -149,31 +166,62 @@ async fn greet(socket: &mut WebSocket, heartbeat_interval: Duration) -> Result<S
     }
 }
 
-/// Checks an access token and its session, then collects what its user needs to start.
-async fn prepare_ready(state: &AppState, token: &Secret) -> Result<GatewayOp, End> {
+/// Checks an access token and its session, then collects what its user needs to start. The listener
+/// holds every event since before that was read, so that none is lost before `READY` is sent.
+async fn prepare_ready(state: &AppState, token: &Secret) -> Result<(GatewayOp, Listener), End> {
     let access = state
         .access_tokens
         .check(token.expose())
         .ok_or(End::Close(CloseCode::BadToken))?;
-    let user = users::find_by_session(&state.db, access.user_id, access.session_id)
-        .await
-        .map_err(|error| End::Failed(error.into()))?
-        // A token can outlive its session and its account.
-        .ok_or(End::Close(CloseCode::BadToken))?;
-    let servers = servers::list_with_channels_for_member(&state.db, user.id)
-        .await
-        .map_err(|error| End::Failed(error.into()))?;
-    Ok(GatewayOp::Ready {
-        gateway_session_id: Uuid::now_v7(),
-        user,
-        servers,
-    })
+    let mut events = state.events.listen();
+    let mut topics = readable_topics(&state.db, access.user_id).await?;
+    loop {
+        // Before reading anything that `READY` holds. An event that comes in between is then sent
+        // after it, instead of being lost.
+        events.follow(topics.clone()).await.map_err(End::Failed)?;
+        let user = users::find_by_session(&state.db, access.user_id, access.session_id)
+            .await?
+            // A token can outlive its session and its account.
+            .ok_or(End::Close(CloseCode::BadToken))?;
+        let servers = servers::list_with_channels_for_member(&state.db, user.id).await?;
+        let topics_now = readable_topics(&state.db, user.id).await?;
+        if topics_now == topics {
+            let ready = GatewayOp::Ready {
+                gateway_session_id: Uuid::now_v7(),
+                user,
+                servers,
+            };
+            return Ok((ready, events));
+        }
+        // The user's channels changed meanwhile, so `READY` could hold one that is not followed.
+        topics = topics_now;
+    }
 }
 
-/// Waits for the next heartbeat and acknowledges it.
-async fn answer_heartbeat(socket: &mut WebSocket) -> Result<(), End> {
+/// Returns what the user may receive events about.
+async fn readable_topics(db: &PgPool, user_id: Uuid) -> murmur_db::Result<HashSet<Topic>> {
+    let channels = ChannelPermissions::readable_channels(db, user_id).await?;
+    Ok(channels.into_iter().map(Topic::Channel).collect())
+}
+
+/// Sends events until the next heartbeat, then acknowledges it. `seq` is the last one used.
+async fn pass_on_events_until_heartbeat(
+    socket: &mut WebSocket,
+    events: &mut Listener,
+    seq: &mut u64,
+) -> Result<(), End> {
     loop {
-        match receive(socket).await? {
+        // Neither loses anything when the other one is first.
+        let received = tokio::select! {
+            op = receive(socket) => op?,
+            event = events.next() => {
+                let event = event.ok_or_else(|| End::Failed(anyhow!("live events were lost")))?;
+                *seq += 1;
+                send(socket, Some(*seq), event).await?;
+                continue;
+            }
+        };
+        match received {
             ClientOp::Heartbeat { .. } => {
                 return send(socket, None, GatewayOp::HeartbeatAck {}).await;
             }

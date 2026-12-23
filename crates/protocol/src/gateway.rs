@@ -77,6 +77,8 @@ pub enum GatewayOp {
     /// The gateway session cannot be resumed. Identify again on the same connection.
     InvalidSession {},
     HeartbeatAck {},
+    /// Messages sent at the same moment can arrive in another order than their IDs. Sort by ID, and
+    /// never use the last one received as an `after` cursor: an older one may still be on its way.
     MessageCreate(Message),
     /// The message was edited. This is all of it, not only what changed.
     MessageUpdate(Message),

@@ -1,6 +1,6 @@
 [package]
 name = "murmur-common"
-description = "Configuration, tracing setup, the API error type and rate limiting"
+description = "Configuration, tracing setup, the API error type, rate limiting and live events"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,12 +15,16 @@ workspace = true
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+futures-util.workspace = true
 murmur-protocol.workspace = true
 redis.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util"] }

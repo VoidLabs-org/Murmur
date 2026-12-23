@@ -18,7 +18,10 @@ use axum::{
     routing::{get, post},
 };
 use murmur_auth::Auth;
-use murmur_common::http::with_json_errors;
+use murmur_common::{
+    events::Publisher,
+    http::{TaskTracker, with_json_errors},
+};
 use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -42,12 +45,15 @@ struct AppState {
     db: PgPool,
     auth: Arc<Auth>,
     rate_limits: Arc<RateLimits>,
+    events: Arc<Publisher>,
+    /// Work that must finish even if the client hangs up. Shutting down waits for it.
+    background: TaskTracker,
     max_servers_per_user: u32,
     max_members_per_server: u32,
 }
 
 impl AppState {
-    fn new(db: PgPool, settings: &Settings) -> anyhow::Result<Self> {
+    fn new(db: PgPool, settings: &Settings, background: TaskTracker) -> anyhow::Result<Self> {
         let auth = Auth::new(
             db.clone(),
             &settings.signing_secret,
@@ -58,16 +64,23 @@ impl AppState {
             db,
             auth: Arc::new(auth),
             rate_limits: Arc::new(RateLimits::new(settings)?),
+            events: Arc::new(Publisher::new(&settings.redis)?),
+            background,
             max_servers_per_user: settings.max_servers_per_user,
             max_members_per_server: settings.max_members_per_server,
         })
     }
 }
 
-/// Applies pending migrations, then returns the routes to serve.
-pub async fn app(db: PgPool, settings: Settings) -> anyhow::Result<Router> {
+/// Applies pending migrations, then returns the routes to serve. Wait for the `background` tasks
+/// before exiting.
+pub async fn app(
+    db: PgPool,
+    settings: Settings,
+    background: TaskTracker,
+) -> anyhow::Result<Router> {
     murmur_db::migrate(&db).await?;
-    Ok(router(AppState::new(db, &settings)?))
+    Ok(router(AppState::new(db, &settings, background)?))
 }
 
 fn router(state: AppState) -> Router {
@@ -136,7 +149,7 @@ mod tests {
         };
         let settings = Settings::new("a-signing-secret-that-only-tests-use".into(), redis);
         let db = PgPool::connect_lazy("postgres://unused").unwrap();
-        super::router(AppState::new(db, &settings).unwrap())
+        super::router(AppState::new(db, &settings, TaskTracker::new()).unwrap())
     }
 
     async fn get_from(path: &str, origin: &str) -> Response {

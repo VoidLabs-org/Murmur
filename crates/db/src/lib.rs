@@ -17,7 +17,7 @@ pub mod servers;
 pub mod sessions;
 pub mod users;
 
-pub use sqlx::{PgConnection, PgPool};
+pub use sqlx::{Error, PgConnection, PgPool, Result};
 
 /// How long Postgres may take to accept the first connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);

@@ -1,14 +1,21 @@
+use std::sync::Arc;
+
 use axum::{
     Json,
     extract::{FromRequest, Path, Request, State},
     http::StatusCode,
 };
-use murmur_common::error::ApiError;
+use murmur_common::{
+    error::ApiError,
+    events::{Publisher, Topic},
+};
 use murmur_db::{
-    messages::{self, NewMessage},
+    PgPool,
+    messages::{self, NewMessage, Sent},
     permissions::ChannelPermissions,
 };
-use murmur_protocol::{ErrorCode, Message, MessageList, SendMessageRequest};
+use murmur_protocol::{ErrorCode, GatewayOp, Message, MessageList, SendMessageRequest};
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::{AppState, auth::Authenticated, json::JsonBody, page::PageParams};
@@ -33,8 +40,19 @@ pub async fn send(
     }
     let JsonBody(request) = JsonBody::<SendMessageRequest>::from_request(request, &state).await?;
     let message = NewMessage::parse(request).map_err(ApiError::validation_failed)?;
-    let sent = messages::send(&state.db, channel_id, access.user_id, message)
-        .await?
+    let saved = save_and_publish(
+        state.db.clone(),
+        state.events.clone(),
+        channel_id,
+        access.user_id,
+        message,
+    );
+    // A task of its own, because a client that hangs up stops this handler. A message saved but not
+    // published would never appear live, not even when the client sends it again.
+    let sent = state
+        .background
+        .spawn(saved.in_current_span())
+        .await??
         .ok_or_else(ApiError::not_found)?;
     let status = if sent.is_new {
         StatusCode::CREATED
@@ -42,6 +60,23 @@ pub async fn send(
         StatusCode::OK
     };
     Ok((status, Json(sent.message)))
+}
+
+async fn save_and_publish(
+    db: PgPool,
+    events: Arc<Publisher>,
+    channel_id: Uuid,
+    author_id: Uuid,
+    message: NewMessage,
+) -> murmur_db::Result<Option<Sent>> {
+    let sent = messages::send(&db, channel_id, author_id, message).await?;
+    if let Some(sent) = &sent
+        && sent.is_new
+    {
+        let event = GatewayOp::MessageCreate(sent.message.clone());
+        events.publish(Topic::Channel(channel_id), &event).await;
+    }
+    Ok(sent)
 }
 
 pub async fn history(

@@ -72,8 +72,8 @@ pub async fn send(
     let mut transaction = db.begin().await?;
     // Messages of a channel are saved one at a time, so that they commit in the order of their IDs.
     // Otherwise a message could appear after a newer one, and a client paging with `after` would
-    // miss it. The lock is held only for one insert, so waiting for it is short. It also keeps the
-    // channel from being deleted meanwhile.
+    // miss it. The lock is held only for one insert and one read, so waiting for it is short. It
+    // also keeps the channel from being deleted meanwhile.
     let locked = sqlx::query!(
         "SELECT id FROM channels WHERE id = $1 FOR NO KEY UPDATE",
         channel_id,
@@ -96,9 +96,8 @@ pub async fn send(
     )
     .execute(&mut *transaction)
     .await?;
-    transaction.commit().await?;
-
-    // A separate statement, so that it sees a message that another request saved meanwhile.
+    // A separate statement, so that it sees a message that an earlier request saved. It runs before
+    // the commit, so that a new message is never saved without the caller learning about it.
     let saved = sqlx::query_as!(
         MessageRow,
         "SELECT messages.id, messages.channel_id, messages.content, messages.nonce,
@@ -109,8 +108,9 @@ pub async fn send(
         author_id,
         message.nonce,
     )
-    .fetch_optional(db)
+    .fetch_optional(&mut *transaction)
     .await?;
+    transaction.commit().await?;
     Ok(saved.map(|saved| Sent {
         message: saved.into(),
         is_new: inserted.rows_affected() == 1,

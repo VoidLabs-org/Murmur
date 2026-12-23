@@ -1,92 +1,14 @@
-//! Limits must come back by themselves after a fault in Redis.
+//! Limits and live events must come back by themselves after a fault in Redis.
 
-use std::{
-    net::SocketAddr,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::time::Duration;
+
+use murmur_protocol::{ErrorCode, GatewayOp};
+use murmur_tests::{
+    GatewayClient, Murmur, Setup, ada, assert_error, assert_refresh_refused, create_server_ok,
+    redis_proxy::Proxy, refresh, register_ok, send_ok,
 };
-
-use murmur_protocol::ErrorCode;
-use murmur_tests::{Murmur, Setup, assert_error, assert_refresh_refused, refresh};
 use reqwest::StatusCode;
 use sqlx::PgPool;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
-    net::{TcpListener, TcpStream},
-    sync::watch,
-};
-
-/// Stands between the API and the real Redis, to break their connection in different ways.
-struct Proxy {
-    addr: SocketAddr,
-    rejecting: Arc<AtomicBool>,
-    silence: watch::Sender<()>,
-}
-
-impl Proxy {
-    async fn start(rejecting: bool) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("a free port should exist");
-        let addr = listener.local_addr().expect("the listener has an address");
-        let rejecting = Arc::new(AtomicBool::new(rejecting));
-        let (silence, silenced) = watch::channel(());
-        let reject = rejecting.clone();
-        tokio::spawn(async move {
-            while let Ok((client, _)) = listener.accept().await {
-                if reject.load(Ordering::SeqCst) {
-                    tokio::spawn(answer_with_errors(client));
-                } else {
-                    let mut silenced = silenced.clone();
-                    silenced.mark_unchanged();
-                    tokio::spawn(forward(client, silenced));
-                }
-            }
-        });
-        Self {
-            addr,
-            rejecting,
-            silence,
-        }
-    }
-
-    /// Makes new connections reach Redis.
-    fn stop_rejecting(&self) {
-        self.rejecting.store(false, Ordering::SeqCst);
-    }
-
-    /// Stops every open connection from carrying anything, without closing it. New ones work.
-    fn silence_open_connections(&self) {
-        self.silence.send_replace(());
-    }
-}
-
-async fn answer_with_errors(mut client: TcpStream) {
-    let mut buffer = [0; 4096];
-    while let Ok(length @ 1..) = client.read(&mut buffer).await {
-        // Every command starts with a `*`.
-        let commands = buffer[..length].iter().filter(|b| **b == b'*').count();
-        let errors = "-ERR max number of clients reached\r\n".repeat(commands);
-        if client.write_all(errors.as_bytes()).await.is_err() {
-            return;
-        }
-    }
-}
-
-async fn forward(mut client: TcpStream, mut silenced: watch::Receiver<()>) {
-    let url = std::env::var("REDIS_URL").unwrap_or_default();
-    let addr = url.trim_start_matches("redis://").trim_end_matches('/');
-    let mut redis = TcpStream::connect(addr)
-        .await
-        .expect("Redis should be running");
-    tokio::select! {
-        _ = copy_bidirectional(&mut client, &mut redis) => {}
-        // Keeps both sockets open.
-        _ = silenced.changed() => std::future::pending().await,
-    }
-}
 
 /// Starts the services behind the proxy, with a limit that refuses every refresh it can count.
 async fn start(db: PgPool, proxy: &Proxy) -> Murmur {
@@ -130,4 +52,51 @@ async fn limits_return_after_an_open_connection_goes_silent(db: PgPool) {
     proxy.silence_open_connections();
     assert_not_limited(&murmur).await;
     assert_limited(&murmur).await;
+}
+
+async fn assert_receives(client: &mut GatewayClient, text: &str) {
+    let event = client.receive().await;
+    let GatewayOp::MessageCreate(message) = event.op else {
+        panic!("expected MESSAGE_CREATE, got {event:?}");
+    };
+    assert_eq!(message.content.expose(), text);
+}
+
+#[sqlx::test(migrations = false)]
+async fn clients_are_disconnected_when_redis_goes_silent_and_can_come_back(db: PgPool) {
+    let proxy = Proxy::start(false).await;
+    let mut setup = Setup::new(db);
+    setup.gateway.redis.url = format!("redis://{}", proxy.addr).into();
+    setup.gateway.redis_check_interval = Duration::from_millis(100);
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let mut client = GatewayClient::identified(&murmur.gateway, &ada).await;
+
+    proxy.silence_open_connections();
+    // The standard code for an internal error.
+    client.assert_closed(1011u16).await;
+
+    let mut client = GatewayClient::identified(&murmur.gateway, &ada).await;
+    send_ok(&murmur, &ada, server.channels[0].id, "Back again").await;
+    assert_receives(&mut client, "Back again").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_short_stall_of_redis_disconnects_nobody(db: PgPool) {
+    let proxy = Proxy::start(false).await;
+    let mut setup = Setup::new(db);
+    setup.gateway.redis.url = format!("redis://{}", proxy.addr).into();
+    setup.gateway.redis_check_interval = Duration::from_millis(100);
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let mut client = GatewayClient::identified(&murmur.gateway, &ada).await;
+
+    proxy.set_paused(true);
+    send_ok(&murmur, &ada, server.channels[0].id, "Held back").await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    proxy.set_paused(false);
+
+    assert_receives(&mut client, "Held back").await;
 }

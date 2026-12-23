@@ -1,12 +1,17 @@
 use std::time::Duration;
 
+use murmur_common::config::RedisSettings;
 use murmur_protocol::Secret;
 
-/// Timings, passed in at startup so that tests can shorten them.
+/// Secrets, addresses and timings, passed in at startup so that tests can change them.
 #[derive(Debug, Clone)]
 pub struct Settings {
     /// Checks access tokens. The API must have the same one.
     pub signing_secret: Secret,
+    /// Carries live events. The API must use the same Redis and key prefix.
+    pub redis: RedisSettings,
+    /// How often to check that Redis still answers. If not, every client is disconnected.
+    pub redis_check_interval: Duration,
     /// How often a client is told to send a heartbeat.
     pub heartbeat_interval: Duration,
     /// How long a connection may go without a heartbeat before it is closed.
@@ -20,9 +25,11 @@ pub struct Settings {
 
 impl Settings {
     /// The default timings.
-    pub fn new(signing_secret: Secret) -> Self {
+    pub fn new(signing_secret: Secret, redis: RedisSettings) -> Self {
         Self {
             signing_secret,
+            redis,
+            redis_check_interval: Duration::from_secs(10),
             heartbeat_interval: Duration::from_secs(30),
             heartbeat_timeout: Duration::from_secs(60),
             identify_timeout: Duration::from_secs(10),

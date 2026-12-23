@@ -2422,12 +2422,16 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "futures-util",
  "murmur-protocol",
  "redis",
+ "serde_json",
  "sha2",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -2498,6 +2502,7 @@ dependencies = [
  "murmur-db",
  "murmur-gateway",
  "murmur-protocol",
+ "redis",
  "reqwest",
  "serde_json",
  "sqlx",
@@ -4622,6 +4627,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",
