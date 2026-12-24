@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 
 import { displayNameProblem } from "../auth/displayName";
@@ -22,16 +22,25 @@ import { ThemePicker } from "./ThemePicker";
  */
 export function UserSettings({ onClose }: { onClose: () => void }) {
   const { user, saveProfile, logout } = useSession();
-  const [name, setName] = useState(user?.display_name ?? "");
+  // What the person typed, or null while the field shows the current name. Until they type, a
+  // name changed on another computer shows here too, and Save leaves the name alone.
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [saveFailure, setSaveFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [theme, setTheme] = useState(savedTheme);
   const [logoutFailure, setLogoutFailure] = useState<string | null>(null);
 
+  const dialog = useRef<HTMLDivElement>(null);
+
   useEscape(onClose);
+  // The layout behind is inert, so focus must come here for the keyboard and screen readers.
+  useEffect(() => {
+    dialog.current?.focus();
+  }, []);
 
   if (!user) return null;
+  const name = typedName ?? user.display_name;
 
   function chooseTheme(chosen: Theme) {
     applyTheme(chosen);
@@ -44,12 +53,16 @@ export function UserSettings({ onClose }: { onClose: () => void }) {
     const trimmed = name.trim();
     const problem = displayNameProblem(trimmed);
     setNameError(problem);
-    if (problem || !user || trimmed === user.display_name) return;
+    if (problem || !user || typedName === null) return;
+    if (trimmed === user.display_name) {
+      setTypedName(null);
+      return;
+    }
 
     setBusy(true);
     try {
       await saveProfile({ display_name: trimmed });
-      setName(trimmed);
+      setTypedName(null);
     } catch (error) {
       const fieldMessage =
         error instanceof ApiError && error.code === "validation_failed"
@@ -80,7 +93,9 @@ export function UserSettings({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-modal="true"
       aria-label="User settings"
-      className="bg-chat fixed inset-0 z-10 flex"
+      ref={dialog}
+      tabIndex={-1}
+      className="bg-chat fixed inset-0 z-10 flex outline-none"
     >
       <nav
         aria-label="Settings"
@@ -136,7 +151,7 @@ export function UserSettings({ onClose }: { onClose: () => void }) {
                 value={name}
                 error={nameError ?? undefined}
                 onChange={(event) => {
-                  setName(event.target.value);
+                  setTypedName(event.target.value);
                   setNameError(null);
                 }}
               />

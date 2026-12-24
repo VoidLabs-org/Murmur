@@ -1,5 +1,5 @@
 import type { ServerWithChannels } from "@murmur/protocol";
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -239,4 +239,29 @@ test("Escape closes the settings without saving the name", async () => {
   expect(calls.some((call) => call.method === "PATCH")).toBe(false);
   openSettings();
   expect(settings().getByLabelText<HTMLInputElement>("Display name").value).toBe("Ada");
+});
+
+test("a name changed on another computer while the settings are open is not undone by Save", async () => {
+  acceptNames();
+  await logInWith([fernwood]);
+  openSettings();
+  send({ op: "USER_UPDATE", d: { ...user, display_name: "Countess Ada" } });
+  expect(settings().getByLabelText<HTMLInputElement>("Display name").value).toBe("Countess Ada");
+  fireEvent.click(themeButton("Light"));
+  fireEvent.click(settings().getByRole("button", { name: "Save changes" }));
+  expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+});
+
+test("opening the settings moves focus into them, and closing gives it back", async () => {
+  fakeApi();
+  await logInWith([fernwood]);
+  const button = userBar().getByRole("button", { name: "User settings" });
+  button.focus();
+  fireEvent.click(button);
+  const dialog = screen.getByRole("dialog", { name: "User settings" });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(button);
+  });
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ServerWithChannels } from "@murmur/protocol";
 
@@ -25,6 +25,14 @@ export function MainLayout() {
   // The server whose invite dialog is open. It closes if that server goes away.
   const [invitingTo, setInvitingTo] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // What had focus when the settings opened, to give it back when they close.
+  const settingsOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // After the commit, so the layout is no longer inert and can take focus.
+    if (settingsOpen) return;
+    settingsOpener.current?.focus();
+    settingsOpener.current = null;
+  }, [settingsOpen]);
   const [chosenServer, setChosenServer] = useState<string | null>(null);
   // The channel last opened in each server, so switching back returns to it.
   const [chosenChannels, setChosenChannels] = useState<Record<string, string>>({});
@@ -80,6 +88,8 @@ export function MainLayout() {
             <UserBar
               status={status}
               onOpenSettings={() => {
+                settingsOpener.current =
+                  document.activeElement instanceof HTMLElement ? document.activeElement : null;
                 setSettingsOpen(true);
               }}
             />
