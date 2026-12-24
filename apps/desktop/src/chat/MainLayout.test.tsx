@@ -4,7 +4,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { endSession, keychainSettled } from "../http";
-import { fakeApi, logIn, logInWith, ready, send } from "../testing/app";
+import { fakeApi, logIn, logInWith, logOut, ready, send } from "../testing/app";
 import { fakeGateway, lastSocket, sockets } from "../testing/socket";
 import { applyTheme } from "../theme";
 
@@ -117,7 +117,6 @@ test("the layout leaves out controls that do not work yet", async () => {
     "Search",
     "Pinned messages",
     "Hide member list",
-    "User settings",
     /server menu/,
     /Catch up/,
   ]) {
@@ -296,7 +295,7 @@ test("a refused access token is refreshed, and the app identifies again with the
 test("logging out closes the WebSocket and connects no more", async () => {
   await logInWith([fernwood]);
   const socket = lastSocket();
-  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await logOut();
   await screen.findByRole("heading", { name: "Welcome back" });
   expect(socket.readyState).toBe(3);
   await new Promise((resolve) => setTimeout(resolve, 1200));

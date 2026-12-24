@@ -7,6 +7,7 @@ import { FormError } from "../components/FormError";
 import { PasswordField } from "../components/PasswordField";
 import { ApiError } from "../http";
 import { AuthLayout } from "./AuthLayout";
+import { displayNameProblem } from "./displayName";
 import { EMAIL_MESSAGE, isEmail } from "./email";
 import { describeFailure } from "./errors";
 import {
@@ -35,8 +36,8 @@ function validate(form: {
   const errors: Errors = {};
   if (!/^[A-Za-z0-9_.]{3,32}$/.test(form.username))
     errors.username = "Use 3 to 32 letters, digits, underscores or full stops.";
-  const nameLength = characterCount(form.displayName.trim());
-  if (nameLength < 1 || nameLength > 32) errors.display_name = "Use 1 to 32 characters.";
+  const nameProblem = displayNameProblem(form.displayName.trim());
+  if (nameProblem) errors.display_name = nameProblem;
   if (!isEmail(form.email)) errors.email = EMAIL_MESSAGE;
   const passwordLength = characterCount(form.password);
   if (passwordLength < MIN_PASSWORD_LENGTH)

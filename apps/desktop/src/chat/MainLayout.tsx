@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ServerWithChannels } from "@murmur/protocol";
 
@@ -9,6 +9,7 @@ import { useGateway } from "../gateway/useGateway";
 import type { AddServerChoice } from "../servers/AddServerDialog";
 import { AddServerDialog } from "../servers/AddServerDialog";
 import { InviteDialog } from "../servers/InviteDialog";
+import { UserSettings } from "../settings/UserSettings";
 import { ChannelHeader } from "./ChannelHeader";
 import { ChannelSidebar } from "./ChannelSidebar";
 import { ChatNotice } from "./ChatNotice";
@@ -23,6 +24,15 @@ export function MainLayout() {
   const [adding, setAdding] = useState<AddServerChoice | null>(null);
   // The server whose invite dialog is open. It closes if that server goes away.
   const [invitingTo, setInvitingTo] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // What had focus when the settings opened, to give it back when they close.
+  const settingsOpener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // After the commit, so the layout is no longer inert and can take focus.
+    if (settingsOpen) return;
+    settingsOpener.current?.focus();
+    settingsOpener.current = null;
+  }, [settingsOpen]);
   const [chosenServer, setChosenServer] = useState<string | null>(null);
   // The channel last opened in each server, so switching back returns to it.
   const [chosenChannels, setChosenChannels] = useState<Record<string, string>>({});
@@ -41,84 +51,107 @@ export function MainLayout() {
   }
 
   return (
-    <div className="bg-rail flex h-screen gap-2 p-2">
-      <ServerRail
-        servers={servers}
-        selectedId={server?.id ?? null}
-        onSelect={setChosenServer}
-        onAdd={() => {
-          setAdding("create");
-        }}
-      />
-      <ChannelSidebar
-        server={server}
-        loading={servers === null}
-        selectedId={channel?.id ?? null}
-        onSelect={(id) => {
-          if (server) setChosenChannels((chosen) => ({ ...chosen, [server.id]: id }));
-        }}
-        headerAction={
-          isOwner && (
-            <IconButton
-              icon="userPlus"
-              label="Invite people"
-              onClick={() => {
-                setInvitingTo(server.id);
+    <>
+      {/* User settings cover the layout, so it stays connected but out of reach. */}
+      <div
+        className="bg-rail flex h-screen gap-2 p-2"
+        inert={settingsOpen}
+        aria-hidden={settingsOpen || undefined}
+      >
+        <ServerRail
+          servers={servers}
+          selectedId={server?.id ?? null}
+          onSelect={setChosenServer}
+          onAdd={() => {
+            setAdding("create");
+          }}
+        />
+        <ChannelSidebar
+          server={server}
+          loading={servers === null}
+          selectedId={channel?.id ?? null}
+          onSelect={(id) => {
+            if (server) setChosenChannels((chosen) => ({ ...chosen, [server.id]: id }));
+          }}
+          headerAction={
+            isOwner && (
+              <IconButton
+                icon="userPlus"
+                label="Invite people"
+                onClick={() => {
+                  setInvitingTo(server.id);
+                }}
+              />
+            )
+          }
+          footer={
+            <UserBar
+              status={status}
+              onOpenSettings={() => {
+                settingsOpener.current =
+                  document.activeElement instanceof HTMLElement ? document.activeElement : null;
+                setSettingsOpen(true);
               }}
             />
-          )
-        }
-        footer={<UserBar status={status} />}
-      />
-      <main className="rounded-panel border-border bg-chat flex min-w-0 flex-1 flex-col overflow-hidden border">
-        {servers === null ? null : !server ? (
-          <ChatNotice
-            title="You are not in any server yet"
-            body="Start a server for your community, or join one with an invite code."
-          >
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setAdding("join");
-              }}
+          }
+        />
+        <main className="rounded-panel border-border bg-chat flex min-w-0 flex-1 flex-col overflow-hidden border">
+          {servers === null ? null : !server ? (
+            <ChatNotice
+              title="You are not in any server yet"
+              body="Start a server for your community, or join one with an invite code."
             >
-              Join with a code
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                setAdding("create");
-              }}
-            >
-              Create a server
-            </Button>
-          </ChatNotice>
-        ) : !channel ? (
-          <ChatNotice
-            title="No channels yet"
-            body={`${server.name} has no channels. When one is added, it will show up here.`}
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setAdding("join");
+                }}
+              >
+                Join with a code
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setAdding("create");
+                }}
+              >
+                Create a server
+              </Button>
+            </ChatNotice>
+          ) : !channel ? (
+            <ChatNotice
+              title="No channels yet"
+              body={`${server.name} has no channels. When one is added, it will show up here.`}
+            />
+          ) : (
+            <ChannelHeader channel={channel} />
+          )}
+        </main>
+        {isOwner && invitingTo === server.id && (
+          <InviteDialog
+            server={server}
+            onClose={() => {
+              setInvitingTo(null);
+            }}
           />
-        ) : (
-          <ChannelHeader channel={channel} />
         )}
-      </main>
-      {isOwner && invitingTo === server.id && (
-        <InviteDialog
-          server={server}
+        {adding && (
+          <AddServerDialog
+            initialChoice={adding}
+            onAdded={openAdded}
+            onClose={() => {
+              setAdding(null);
+            }}
+          />
+        )}
+      </div>
+      {settingsOpen && (
+        <UserSettings
           onClose={() => {
-            setInvitingTo(null);
+            setSettingsOpen(false);
           }}
         />
       )}
-      {adding && (
-        <AddServerDialog
-          initialChoice={adding}
-          onAdded={openAdded}
-          onClose={() => {
-            setAdding(null);
-          }}
-        />
-      )}
-    </div>
+    </>
   );
 }

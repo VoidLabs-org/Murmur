@@ -100,3 +100,9 @@ export async function logInWith(servers: ServerWithChannels[]) {
   });
   ready(servers);
 }
+
+/** Opens the user settings and clicks Log out there. */
+export async function logOut() {
+  fireEvent.click(await screen.findByRole("button", { name: "User settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+}

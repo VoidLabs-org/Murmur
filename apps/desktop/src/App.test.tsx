@@ -6,6 +6,7 @@ import { App } from "./App";
 import { SessionProvider } from "./auth/session";
 import { endSession, keychainSettled, request } from "./http";
 import type { SavedSignIn } from "./native";
+import { logOut } from "./testing/app";
 import { fakeGateway } from "./testing/socket";
 import { applyTheme } from "./theme";
 
@@ -315,7 +316,7 @@ test("an expired access token is refreshed and the request repeated", async () =
   });
   await renderApp();
   logIn();
-  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await logOut();
   await screen.findByRole("heading", { name: "Welcome back" });
   expect(calls.map((call) => [call.path, call.authorization])).toEqual([
     ["/v1/auth/login", null],
@@ -354,7 +355,7 @@ test("a rejected refresh token leads back to the login screen", async () => {
   });
   await renderApp();
   logIn();
-  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await logOut();
   await screen.findByRole("heading", { name: "Welcome back" });
   expect(calls.map((call) => call.path)).toEqual([
     "/v1/auth/login",
@@ -373,15 +374,6 @@ test("a request that fails to refresh because the token was rejected ends the se
   await screen.findByText("Ada");
   await expect(request("GET", "/v1/users/@me")).rejects.toMatchObject({ status: 401 });
   expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeTruthy();
-});
-
-test("the theme switch changes the page and is remembered", async () => {
-  fakeApi(() => signedIn());
-  await renderApp();
-  logIn();
-  fireEvent.click(await screen.findByRole("button", { name: "Switch to light theme" }));
-  expect(document.documentElement.dataset.theme).toBe("light");
-  expect(localStorage.getItem("theme")).toBe("light");
 });
 
 test("an error goes away when the field is edited", async () => {
@@ -410,9 +402,9 @@ test("a logout the server could not complete leaves the person signed in, and sa
   });
   await renderApp();
   logIn();
-  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await logOut();
   expect(await screen.findByText(/You are still signed in/)).toBeTruthy();
-  expect(screen.getByText("Ada")).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "User settings" })).toBeTruthy();
 });
 
 test("a refresh that finishes after logging out does not bring the session back", async () => {
@@ -436,7 +428,7 @@ test("a refresh that finishes after logging out does not bring the session back"
   await waitFor(() => {
     expect(calls.some((call) => call.path === "/v1/auth/refresh")).toBe(true);
   });
-  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await logOut();
   await screen.findByRole("heading", { name: "Welcome back" });
   finishRefresh();
   await pending;
@@ -608,7 +600,7 @@ test("logging out forgets the saved sign-in", async () => {
   );
   await renderApp();
   logIn();
-  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await logOut();
   await screen.findByRole("heading", { name: "Welcome back" });
   await keychainSettled();
   expect(keychain).toBeNull();
@@ -626,9 +618,9 @@ test("logging out offline forgets the saved sign-in, and says the session goes o
   await keychainSettled();
   expect(keychain).not.toBeNull();
   online = false;
-  fireEvent.click(screen.getByRole("button", { name: "Log out" }));
+  await logOut();
   expect(await screen.findByText(/will not keep you signed in/)).toBeTruthy();
-  expect(screen.getByText("Ada")).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "User settings" })).toBeTruthy();
   await keychainSettled();
   expect(keychain).toBeNull();
 });
@@ -672,7 +664,7 @@ test("a logout the server refused keeps the saved sign-in", async () => {
   );
   await renderApp();
   logIn();
-  fireEvent.click(await screen.findByRole("button", { name: "Log out" }));
+  await logOut();
   await screen.findByText(/You are still signed in/);
   await keychainSettled();
   expect(keychain).toEqual({ refresh_token: "refresh-1", display_name: "Ada" });

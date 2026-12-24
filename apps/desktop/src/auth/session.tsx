@@ -1,4 +1,10 @@
-import type { AuthResponse, CurrentUser, LoginRequest, RegisterRequest } from "@murmur/protocol";
+import type {
+  AuthResponse,
+  CurrentUser,
+  LoginRequest,
+  RegisterRequest,
+  UpdateUserRequest,
+} from "@murmur/protocol";
 import {
   createContext,
   useCallback,
@@ -39,6 +45,10 @@ interface Session {
   logout: () => Promise<void>;
   /** Stops restoring a saved sign-in and forgets it: "Not you? Sign out". */
   cancelRestore: () => void;
+  /** Changes the person's profile on the server, then everywhere in the app. */
+  saveProfile: (body: UpdateUserRequest) => Promise<void>;
+  /** Shows the person as the server last described them, for example after `USER_UPDATE`. */
+  updateUser: (user: CurrentUser) => void;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -113,6 +123,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStatus({ kind: "signed-out" });
   }, []);
 
+  // Who is signed in, for callbacks that must not act on a reply meant for an earlier session.
+  const signedInAs = useRef<string | null>(null);
+  useEffect(() => {
+    signedInAs.current = status.kind === "signed-in" ? status.user.id : null;
+  }, [status]);
+
+  const updateUser = useCallback((user: CurrentUser) => {
+    // A reply or event that arrives after signing out, or in again as someone else, is stale.
+    if (signedInAs.current !== user.id) return;
+    setStatus((old) =>
+      old.kind === "signed-in" && old.user.id === user.id ? { kind: "signed-in", user } : old,
+    );
+    // The restore screen greets the person by the name saved with the sign-in.
+    setSavedName(user.display_name);
+  }, []);
+  const saveProfile = useCallback(
+    async (body: UpdateUserRequest) => {
+      updateUser(await request<CurrentUser>("PATCH", "/v1/users/@me", { body }));
+    },
+    [updateUser],
+  );
+
   const value = useMemo(
     () => ({
       status,
@@ -121,8 +153,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       register,
       logout,
       cancelRestore,
+      saveProfile,
+      updateUser,
     }),
-    [status, login, register, logout, cancelRestore],
+    [status, login, register, logout, cancelRestore, saveProfile, updateUser],
   );
   return <SessionContext value={value}>{children}</SessionContext>;
 }
