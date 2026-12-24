@@ -1,7 +1,10 @@
 //! Alone in its file, because it captures the logs of the whole process.
 
 use murmur_protocol::{MessageList, SendMessageRequest};
-use murmur_tests::{Setup, ada, create_server_ok, grace, logs, register_ok, send_message};
+use murmur_tests::{
+    Setup, ada, create_server_ok, delete_ok, edit_message, edit_ok, grace, logs, register_ok,
+    reply_ok, send_message,
+};
 use reqwest::StatusCode;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -42,7 +45,15 @@ async fn message_text_is_never_logged(db: PgPool) {
         .send()
         .await;
     let history: MessageList = history.unwrap().json().await.unwrap();
-    assert_eq!(history.messages.len(), 1);
+    let [sent] = history.messages.as_slice() else {
+        panic!("expected one message, got {history:?}");
+    };
+    reply_ok(murmur, &ada, sent, secret).await;
+    let edited = edit_ok(murmur, &ada, sent, &format!("{secret}!")).await;
+    let too_long = "vault code".repeat(401);
+    let refused = edit_message(murmur, &ada, channel_id, sent.id, &too_long).await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    delete_ok(murmur, &ada, &edited).await;
 
     let logs = logs::take();
     assert!(

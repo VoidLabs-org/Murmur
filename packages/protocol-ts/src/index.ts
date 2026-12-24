@@ -63,7 +63,11 @@ export type CreateServerRequest = { name: string, };
  */
 export type CurrentUser = { id: string, username: string, display_name: string, email: string, };
 
-export type EditMessageRequest = { content: MessageText, };
+export type EditMessageRequest = { 
+/**
+ * The whole new text, by the same rules as a new message.
+ */
+content: MessageText, };
 
 /**
  * Says what went wrong in a REST request. Codes are stable: never rename or reuse one.
@@ -155,9 +159,14 @@ export type MessageText = string;
 
 export type OriginalMessage = { author: User, 
 /**
- * The start of the text. A long text is cut off.
+ * The first 200 characters of the text.
  */
-content: MessageText, };
+content: MessageText, 
+/**
+ * When the original was last edited, in milliseconds since 1970. Null if it never was. It
+ * tells which of two previews is newer.
+ */
+edited_at_ms: number | null, };
 
 /**
  * Query string of every paginated route.
@@ -215,11 +224,12 @@ export type SendMessageRequest = {
 content: MessageText, 
 /**
  * A random UUID for each new message. Trying again with the same one never sends it twice:
- * the reply is then 200 with the saved message, instead of 201.
+ * the reply is then 200 with the saved message, instead of 201. If that message was deleted
+ * since, the reply is "not found".
  */
 nonce: string, 
 /**
- * A message in the same channel.
+ * A message in the same channel that is not deleted.
  */
 reply_to_id?: string, };
 

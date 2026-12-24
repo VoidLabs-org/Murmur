@@ -25,10 +25,10 @@ use murmur_common::{
 };
 use murmur_db::PgPool;
 use murmur_protocol::{
-    AuthResponse, ClientFrame, ClientOp, CreateInviteRequest, CreateServerRequest, ErrorCode,
-    ErrorResponse, GatewayFrame, GatewayOp, Invite, LoginRequest, Message as ChatMessage,
-    RefreshRequest, RefreshResponse, RegisterRequest, Secret, SendMessageRequest,
-    ServerWithChannels,
+    AuthResponse, ClientFrame, ClientOp, CreateInviteRequest, CreateServerRequest,
+    EditMessageRequest, ErrorCode, ErrorResponse, GatewayFrame, GatewayOp, Invite, LoginRequest,
+    Message as ChatMessage, MessageList, RefreshRequest, RefreshResponse, RegisterRequest, Secret,
+    SendMessageRequest, ServerWithChannels,
 };
 use reqwest::{Response, StatusCode};
 use tokio::{
@@ -410,6 +410,18 @@ pub async fn accept_ok(
     response.json().await.expect("a server and its channels")
 }
 
+/// Creates a server that both users are members of.
+pub async fn shared_server(
+    murmur: &Murmur,
+    owner: &AuthResponse,
+    member: &AuthResponse,
+) -> ServerWithChannels {
+    let server = create_server_ok(murmur, &owner.access_token, "Engines").await;
+    let request = CreateInviteRequest::default();
+    let invite = create_invite(murmur, owner, server.server.id, &request).await;
+    accept_ok(murmur, member, &invite).await
+}
+
 pub async fn send_message(
     murmur: &Murmur,
     auth: &AuthResponse,
@@ -444,6 +456,114 @@ pub async fn send_ok(
     let response = send_message(murmur, auth, channel_id, &request).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response.json().await.expect("a message")
+}
+
+/// Sends a new reply that must be accepted.
+pub async fn reply_ok(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    original: &ChatMessage,
+    content: &str,
+) -> ChatMessage {
+    let request = SendMessageRequest {
+        content: content.into(),
+        nonce: Uuid::new_v4(),
+        reply_to_id: Some(original.id),
+    };
+    let response = send_message(murmur, auth, original.channel_id, &request).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.expect("a message")
+}
+
+fn message_url(murmur: &Murmur, channel_id: Uuid, message_id: Uuid) -> String {
+    format!(
+        "http://{}/v1/channels/{channel_id}/messages/{message_id}",
+        murmur.api
+    )
+}
+
+pub async fn edit_message(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    channel_id: Uuid,
+    message_id: Uuid,
+    content: &str,
+) -> Response {
+    murmur
+        .http
+        .patch(message_url(murmur, channel_id, message_id))
+        .bearer_auth(auth.access_token.expose())
+        .json(&EditMessageRequest {
+            content: content.into(),
+        })
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+/// Edits a message, which must be allowed.
+pub async fn edit_ok(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    message: &ChatMessage,
+    content: &str,
+) -> ChatMessage {
+    let response = edit_message(murmur, auth, message.channel_id, message.id, content).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.expect("a message")
+}
+
+pub async fn delete_message(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    channel_id: Uuid,
+    message_id: Uuid,
+) -> Response {
+    murmur
+        .http
+        .delete(message_url(murmur, channel_id, message_id))
+        .bearer_auth(auth.access_token.expose())
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+/// Deletes a message, which must be allowed.
+pub async fn delete_ok(murmur: &Murmur, auth: &AuthResponse, message: &ChatMessage) {
+    let response = delete_message(murmur, auth, message.channel_id, message.id).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+/// Reads the history with this query string.
+pub async fn history_request(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    channel_id: Uuid,
+    query: &str,
+) -> Response {
+    murmur
+        .http
+        .get(format!(
+            "http://{}/v1/channels/{channel_id}/messages?{query}",
+            murmur.api
+        ))
+        .bearer_auth(auth.access_token.expose())
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+/// Reads a page of the history that must be allowed.
+pub async fn history(
+    murmur: &Murmur,
+    auth: &AuthResponse,
+    channel_id: Uuid,
+    query: &str,
+) -> Vec<ChatMessage> {
+    let response = history_request(murmur, auth, channel_id, query).await;
+    assert_eq!(response.status(), StatusCode::OK, "{query:?}");
+    let list: MessageList = response.json().await.expect("a list of messages");
+    list.messages
 }
 
 /// Checks that a reply is this error, in the shape every route shares.

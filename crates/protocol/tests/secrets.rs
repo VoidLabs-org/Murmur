@@ -33,6 +33,7 @@ fn debug_output_hides_message_text_and_invite_codes() {
             display_name: "Ada Lovelace".to_owned(),
         },
         content: "where shall we meet".into(),
+        edited_at_ms: None,
     };
     let invite = Invite {
         code: "k3Jx9QmP2vLd".into(),

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use axum::{
     Json,
@@ -11,10 +11,12 @@ use murmur_common::{
 };
 use murmur_db::{
     PgPool,
-    messages::{self, NewMessage, Sent},
+    messages::{self, NewMessage, NewText, SendError, Sent},
     permissions::ChannelPermissions,
 };
-use murmur_protocol::{ErrorCode, GatewayOp, Message, MessageList, SendMessageRequest};
+use murmur_protocol::{
+    EditMessageRequest, ErrorCode, GatewayOp, Message, MessageList, SendMessageRequest,
+};
 use tracing::Instrument;
 use uuid::Uuid;
 
@@ -52,8 +54,15 @@ pub async fn send(
     let sent = state
         .background
         .spawn(saved.in_current_span())
-        .await??
-        .ok_or_else(ApiError::not_found)?;
+        .await?
+        .map_err(|error| match error {
+            SendError::NotFound => ApiError::not_found(),
+            SendError::OriginalNotFound => ApiError::validation_failed(BTreeMap::from([(
+                "reply_to_id".to_owned(),
+                "Reply to a message that is still in this channel.".to_owned(),
+            )])),
+            SendError::Other(error) => error.into(),
+        })?;
     let status = if sent.is_new {
         StatusCode::CREATED
     } else {
@@ -68,15 +77,127 @@ async fn save_and_publish(
     channel_id: Uuid,
     author_id: Uuid,
     message: NewMessage,
-) -> murmur_db::Result<Option<Sent>> {
+) -> Result<Sent, SendError> {
     let sent = messages::send(&db, channel_id, author_id, message).await?;
-    if let Some(sent) = &sent
-        && sent.is_new
-    {
+    if sent.is_new {
         let event = GatewayOp::MessageCreate(sent.message.clone());
         events.publish(Topic::Channel(channel_id), &event).await;
     }
     Ok(sent)
+}
+
+/// Changes the text of the user's own message.
+pub async fn edit(
+    State(state): State<AppState>,
+    Authenticated(access): Authenticated,
+    Path((channel_id, message_id)): Path<(Uuid, Uuid)>,
+    // Read after the checks below, as for sending.
+    request: Request,
+) -> Result<Json<Message>, ApiError> {
+    let (permissions, is_author) =
+        find_message_access(&state.db, channel_id, message_id, access.user_id).await?;
+    if !permissions.can_edit_message(is_author) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            ErrorCode::Forbidden,
+            "You can only edit your own messages.",
+        ));
+    }
+    let JsonBody(request) = JsonBody::<EditMessageRequest>::from_request(request, &state).await?;
+    let text = NewText::parse(request).map_err(ApiError::validation_failed)?;
+    let edited = edit_and_publish(
+        state.db.clone(),
+        state.events.clone(),
+        channel_id,
+        message_id,
+        text,
+    );
+    // A task of its own, for the same reason as sending.
+    let edited = state
+        .background
+        .spawn(edited.in_current_span())
+        .await??
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(edited))
+}
+
+async fn edit_and_publish(
+    db: PgPool,
+    events: Arc<Publisher>,
+    channel_id: Uuid,
+    message_id: Uuid,
+    text: NewText,
+) -> murmur_db::Result<Option<Message>> {
+    let edited = messages::edit(&db, channel_id, message_id, text).await?;
+    if let Some(message) = &edited {
+        let event = GatewayOp::MessageUpdate(message.clone());
+        events.publish(Topic::Channel(channel_id), &event).await;
+    }
+    Ok(edited)
+}
+
+/// Deletes the user's own message, or anyone's if they own the server.
+pub async fn delete(
+    State(state): State<AppState>,
+    Authenticated(access): Authenticated,
+    Path((channel_id, message_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    let (permissions, is_author) =
+        find_message_access(&state.db, channel_id, message_id, access.user_id).await?;
+    if !permissions.can_delete_message(is_author) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            ErrorCode::Forbidden,
+            "Only the author and the server's owner can delete this message.",
+        ));
+    }
+    let deleted = delete_and_publish(
+        state.db.clone(),
+        state.events.clone(),
+        channel_id,
+        message_id,
+    );
+    // A task of its own, for the same reason as sending.
+    let deleted = state.background.spawn(deleted.in_current_span()).await??;
+    if !deleted {
+        return Err(ApiError::not_found());
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_and_publish(
+    db: PgPool,
+    events: Arc<Publisher>,
+    channel_id: Uuid,
+    message_id: Uuid,
+) -> murmur_db::Result<bool> {
+    let deleted = messages::delete(&db, channel_id, message_id).await?;
+    if deleted {
+        let event = GatewayOp::MessageDelete {
+            channel_id,
+            message_id,
+        };
+        events.publish(Topic::Channel(channel_id), &event).await;
+    }
+    Ok(deleted)
+}
+
+/// Returns the user's permissions in the channel and whether they wrote the message, or "not found"
+/// if they cannot read it.
+async fn find_message_access(
+    db: &PgPool,
+    channel_id: Uuid,
+    message_id: Uuid,
+    user_id: Uuid,
+) -> Result<(ChannelPermissions, bool), ApiError> {
+    let permissions = ChannelPermissions::find(db, channel_id, user_id)
+        .await?
+        .filter(|permissions| permissions.can_read_messages())
+        .ok_or_else(ApiError::not_found)?;
+    let author_id = messages::find_author(db, channel_id, message_id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok((permissions, author_id == user_id))
 }
 
 pub async fn history(

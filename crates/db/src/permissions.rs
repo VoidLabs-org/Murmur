@@ -87,4 +87,13 @@ impl ChannelPermissions {
     pub fn can_send_messages(self) -> bool {
         true
     }
+
+    /// Not even the owner can change what someone else wrote.
+    pub fn can_edit_message(self, is_author: bool) -> bool {
+        is_author
+    }
+
+    pub fn can_delete_message(self, is_author: bool) -> bool {
+        is_author || self.role == ServerRole::Owner
+    }
 }

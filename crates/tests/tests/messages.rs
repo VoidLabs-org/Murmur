@@ -1,9 +1,7 @@
-use murmur_protocol::{
-    AuthResponse, ErrorCode, ErrorResponse, Message, MessageList, SendMessageRequest, User,
-};
+use murmur_protocol::{AuthResponse, ErrorCode, ErrorResponse, Message, SendMessageRequest, User};
 use murmur_tests::{
-    Murmur, Setup, accept_ok, ada, assert_error, create_invite, create_server_ok, grace,
-    register_ok, send_message, send_ok,
+    Murmur, Setup, accept_ok, ada, assert_error, create_invite, create_server_ok, grace, history,
+    history_request, register_ok, send_message, send_ok,
 };
 use reqwest::{Response, StatusCode};
 use sqlx::PgPool;
@@ -17,37 +15,6 @@ async fn send(murmur: &Murmur, auth: &AuthResponse, channel_id: Uuid, content: &
         reply_to_id: None,
     };
     send_message(murmur, auth, channel_id, &request).await
-}
-
-/// Reads the history with this query string.
-async fn history_request(
-    murmur: &Murmur,
-    auth: &AuthResponse,
-    channel_id: Uuid,
-    query: &str,
-) -> Response {
-    murmur
-        .http
-        .get(format!(
-            "http://{}/v1/channels/{channel_id}/messages?{query}",
-            murmur.api
-        ))
-        .bearer_auth(auth.access_token.expose())
-        .send()
-        .await
-        .expect("the API should answer")
-}
-
-async fn history(
-    murmur: &Murmur,
-    auth: &AuthResponse,
-    channel_id: Uuid,
-    query: &str,
-) -> Vec<Message> {
-    let response = history_request(murmur, auth, channel_id, query).await;
-    assert_eq!(response.status(), StatusCode::OK, "{query:?}");
-    let list: MessageList = response.json().await.expect("a list of messages");
-    list.messages
 }
 
 /// Starts the services with a server owned by Ada, and returns its first channel.
@@ -117,23 +84,6 @@ async fn a_message_has_1_to_4000_characters_as_the_client_counts_them(db: PgPool
         assert_eq!(error.details.keys().collect::<Vec<_>>(), ["content"]);
     }
     assert_eq!(history(&murmur, &ada, channel_id, "").await.len(), 2);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_reply_is_refused_until_replies_exist(db: PgPool) {
-    let (murmur, ada, channel_id) = ada_with_a_channel(db).await;
-    let original = send_ok(&murmur, &ada, channel_id, "Question?").await;
-    let reply = SendMessageRequest {
-        content: "Answer".into(),
-        nonce: Uuid::new_v4(),
-        reply_to_id: Some(original.id),
-    };
-
-    let response = send_message(&murmur, &ada, channel_id, &reply).await;
-    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let error: ErrorResponse = response.json().await.expect("the shared error shape");
-    assert_eq!(error.details.keys().collect::<Vec<_>>(), ["reply_to_id"]);
-    assert_eq!(history(&murmur, &ada, channel_id, "").await, [original]);
 }
 
 #[sqlx::test(migrations = false)]

@@ -80,8 +80,17 @@ pub enum GatewayOp {
     /// Messages sent at the same moment can arrive in another order than their IDs. Sort by ID, and
     /// never use the last one received as an `after` cursor: an older one may still be on its way.
     MessageCreate(Message),
-    /// The message was edited. This is all of it, not only what changed.
+    /// The message was edited. This is all of it, not only what changed. Replies to it get no event
+    /// of their own, so update their previews too.
+    ///
+    /// Edits made at the same moment can arrive in the wrong order. Keep the one with the highest
+    /// `edited_at_ms`. The same goes for the preview in a reply, which has its own.
     MessageUpdate(Message),
+    /// The message was deleted. Replies to it get no event of their own, so remove the original
+    /// from their previews too.
+    ///
+    /// An event sent at the same moment can arrive after this one and still hold the text. Never
+    /// show a deleted message or its preview again.
     MessageDelete {
         channel_id: Uuid,
         message_id: Uuid,

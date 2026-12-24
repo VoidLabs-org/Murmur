@@ -2,30 +2,15 @@
 
 use std::{env, pin::pin, time::Duration};
 
-use murmur_protocol::{
-    AuthResponse, CreateInviteRequest, GatewayFrame, GatewayOp, Message, SendMessageRequest,
-    ServerWithChannels,
-};
+use murmur_protocol::{GatewayFrame, GatewayOp, Message, SendMessageRequest};
 use murmur_tests::{
-    GatewayClient, Murmur, Setup, accept_ok, ada, create_invite, create_server_ok, grace,
-    register_ok, send_message, send_ok,
+    GatewayClient, Setup, ada, create_server_ok, delete_ok, edit_ok, grace, register_ok, reply_ok,
+    send_message, send_ok, shared_server,
 };
 use reqwest::StatusCode;
 use sqlx::PgPool;
 use tokio::{net::TcpListener, time::timeout};
 use uuid::Uuid;
-
-/// Creates a server that both users are members of.
-async fn shared_server(
-    murmur: &Murmur,
-    owner: &AuthResponse,
-    member: &AuthResponse,
-) -> ServerWithChannels {
-    let server = create_server_ok(murmur, &owner.access_token, "Engines").await;
-    let request = CreateInviteRequest::default();
-    let invite = create_invite(murmur, owner, server.server.id, &request).await;
-    accept_ok(murmur, member, &invite).await
-}
 
 fn message_create(seq: u64, message: &Message) -> GatewayFrame {
     GatewayFrame {
@@ -103,6 +88,53 @@ async fn a_message_does_not_reach_a_non_member(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn edits_and_deletes_reach_every_connected_member_and_no_one_else(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let other_gateway = murmur.start_second_gateway().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let grace = register_ok(&murmur, &grace()).await;
+    let shared = shared_server(&murmur, &ada, &grace).await.channels[0].id;
+    let private = create_server_ok(&murmur, &ada.access_token, "Private").await;
+    let question = send_ok(&murmur, &grace, shared, "Question?").await;
+    let answer = reply_ok(&murmur, &ada, &question, "Anwser").await;
+    let hidden = send_ok(&murmur, &ada, private.channels[0].id, "Just me.").await;
+    let mut ada_client = GatewayClient::identified(&murmur.gateway, &ada).await;
+    let mut grace_clients = [
+        GatewayClient::identified(&murmur.gateway, &grace).await,
+        GatewayClient::identified(&other_gateway.addr, &grace).await,
+    ];
+
+    let hidden = edit_ok(&murmur, &ada, &hidden, "Still just me.").await;
+    delete_ok(&murmur, &ada, &hidden).await;
+    let answer = edit_ok(&murmur, &ada, &answer, "Answer").await;
+    // The owner deletes what someone else wrote.
+    delete_ok(&murmur, &ada, &question).await;
+
+    let update = |message: &Message| GatewayOp::MessageUpdate(message.clone());
+    let delete = |message: &Message| GatewayOp::MessageDelete {
+        channel_id: message.channel_id,
+        message_id: message.id,
+    };
+    let for_ada = [
+        update(&hidden),
+        delete(&hidden),
+        update(&answer),
+        delete(&question),
+    ];
+    for (seq, op) in (2..).zip(for_ada) {
+        let seq = Some(seq);
+        assert_eq!(ada_client.receive().await, GatewayFrame { seq, op });
+    }
+    // Anything about the private server would have arrived before these.
+    for client in &mut grace_clients {
+        for (seq, op) in (2..).zip([update(&answer), delete(&question)]) {
+            let seq = Some(seq);
+            assert_eq!(client.receive().await, GatewayFrame { seq, op });
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn sending_again_with_the_same_nonce_announces_nothing_new(db: PgPool) {
     let murmur = Setup::new(db).start().await;
     let ada = register_ok(&murmur, &ada()).await;
@@ -174,6 +206,51 @@ async fn a_message_is_announced_even_if_its_sender_hangs_up(db: PgPool) {
         panic!("expected MESSAGE_CREATE, got {event:?}");
     };
     assert_eq!(message.content.expose(), "Bye!");
+}
+
+#[sqlx::test(migrations = false)]
+async fn edits_and_deletes_are_announced_even_if_the_client_hangs_up(db: PgPool) {
+    let murmur = Setup::new(db.clone()).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let message = send_ok(&murmur, &ada, server.channels[0].id, "Hello").await;
+    let mut client = GatewayClient::identified(&murmur.gateway, &ada).await;
+    // Holds up changes to the message, but not the checks before them.
+    let lock = async || {
+        let mut transaction = db.begin().await.unwrap();
+        sqlx::query("SELECT FROM messages FOR UPDATE")
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        transaction
+    };
+
+    let transaction = lock().await;
+    tokio::select! {
+        _ = edit_ok(&murmur, &ada, &message, "Bye!") => panic!("it cannot be saved yet"),
+        () = wait_for_blocked_query(&db) => {}
+    }
+    // The request is dropped now. Give the API time to notice.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    transaction.rollback().await.unwrap();
+    let event = client.receive().await;
+    assert!(
+        matches!(&event.op, GatewayOp::MessageUpdate(edited) if edited.content.expose() == "Bye!"),
+        "{event:?}"
+    );
+
+    let transaction = lock().await;
+    tokio::select! {
+        () = delete_ok(&murmur, &ada, &message) => panic!("it cannot be deleted yet"),
+        () = wait_for_blocked_query(&db) => {}
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    transaction.rollback().await.unwrap();
+    let event = client.receive().await;
+    assert!(
+        matches!(event.op, GatewayOp::MessageDelete { message_id, .. } if message_id == message.id),
+        "{event:?}"
+    );
 }
 
 #[sqlx::test(migrations = false)]
