@@ -1,12 +1,12 @@
 import type { Channel, ServerWithChannels } from "@murmur/protocol";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { endSession, keychainSettled } from "../http";
 import type { Route } from "../testing/app";
-import { calls, failure, fakeApi, logInWith } from "../testing/app";
-import { fakeGateway } from "../testing/socket";
+import { calls, failure, fakeApi, logInWith, ready, send } from "../testing/app";
+import { fakeGateway, lastSocket, sockets } from "../testing/socket";
 import { applyTheme } from "../theme";
 
 beforeEach(() => {
@@ -287,4 +287,103 @@ test("an invite the server refuses says only the owner can create them", async (
     await dialog().findByText("Only the owner of the server can create invites."),
   ).toBeTruthy();
   expect(dialog().queryByLabelText("Invite code")).toBeNull();
+});
+
+/** An answer the test sends when it chooses, to play a slow API. */
+function slowReply() {
+  let answer: (response: Response) => void = () => {};
+  const reply = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  return { reply, answer };
+}
+
+const railNames = () =>
+  rail()
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label"));
+
+test("a slow join reply does not undo what the gateway said meanwhile", async () => {
+  const slow = slowReply();
+  await start([kiln], ({ path }) => (path.endsWith("/accept") ? slow.reply : undefined));
+  join("7Kq2fernwoodXa9b");
+  // The gateway announces the server, and a new channel, before the API's reply arrives.
+  send({ op: "SERVER_CREATE", d: fernwood });
+  send({ op: "CHANNEL_CREATE", d: { server_id: "s1", channel: channel("c5", "design") } });
+  await act(async () => {
+    slow.answer(Response.json(fernwood));
+    await slow.reply;
+  });
+
+  await screen.findByRole("heading", { name: "Fernwood Studio", level: 2 });
+  const channels = within(screen.getByRole("navigation", { name: "Channels" }));
+  expect(channels.getByRole("button", { name: "design" })).toBeTruthy();
+  expect(railNames()).toEqual(["Kiln Club", "Fernwood Studio", "Add a server"]);
+});
+
+test("a slow join reply does not bring back a server deleted meanwhile", async () => {
+  const slow = slowReply();
+  await start([kiln], ({ path }) => (path.endsWith("/accept") ? slow.reply : undefined));
+  join("7Kq2fernwoodXa9b");
+  send({ op: "SERVER_CREATE", d: fernwood });
+  send({ op: "SERVER_DELETE", d: { server_id: "s1" } });
+  await act(async () => {
+    slow.answer(Response.json(fernwood));
+    await slow.reply;
+  });
+
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(railNames()).toEqual(["Kiln Club", "Add a server"]);
+  expect(screen.getByRole("heading", { name: "Kiln Club", level: 2 })).toBeTruthy();
+});
+
+test("a new server stays open when a READY from before it arrives", async () => {
+  await start([kiln], ({ path }) =>
+    path === "/v1/servers" ? Response.json(fernwood, { status: 201 }) : undefined,
+  );
+  fireEvent.click(rail().getByRole("button", { name: "Add a server" }));
+  fireEvent.change(dialog().getByLabelText("Server name"), {
+    target: { value: "Fernwood Studio" },
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Create server" }));
+  await screen.findByRole("heading", { name: "Fernwood Studio", level: 2 });
+
+  // The connection drops, and the new one read the servers before the create was saved.
+  act(() => {
+    lastSocket().drop();
+  });
+  await waitFor(
+    () => {
+      expect(sockets).toHaveLength(2);
+    },
+    { timeout: 3000 },
+  );
+  act(() => {
+    lastSocket().hello();
+  });
+  ready([kiln]);
+  expect(screen.getByRole("heading", { name: "Fernwood Studio", level: 2 })).toBeTruthy();
+  expect(railNames()).toEqual(["Kiln Club", "Fernwood Studio", "Add a server"]);
+
+  // Then the gateway announces it, as it does for a READY read before the save.
+  send({ op: "SERVER_CREATE", d: fernwood });
+  expect(railNames()).toEqual(["Kiln Club", "Fernwood Studio", "Add a server"]);
+});
+
+test("a server the gateway announces is not kept after a later READY without it", async () => {
+  await start([kiln], ({ path }) =>
+    path === "/v1/servers" ? Response.json(fernwood, { status: 201 }) : undefined,
+  );
+  fireEvent.click(rail().getByRole("button", { name: "Add a server" }));
+  fireEvent.change(dialog().getByLabelText("Server name"), {
+    target: { value: "Fernwood Studio" },
+  });
+  fireEvent.click(dialog().getByRole("button", { name: "Create server" }));
+  await screen.findByRole("heading", { name: "Fernwood Studio", level: 2 });
+  // Once the gateway has confirmed it, READY decides again.
+  send({ op: "SERVER_CREATE", d: fernwood });
+  ready([kiln]);
+  expect(railNames()).toEqual(["Kiln Club", "Add a server"]);
 });

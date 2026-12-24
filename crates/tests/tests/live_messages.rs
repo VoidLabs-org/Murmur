@@ -207,15 +207,15 @@ async fn stopping_the_api_waits_for_a_message_whose_sender_hung_up(db: PgPool) {
     assert_eq!(saved, 1);
 }
 
-/// Returns how many subscribers Redis has for each topic under this prefix.
-async fn subscriber_counts(redis: &redis::Client, key_prefix: &str) -> Vec<u64> {
+/// Returns how many subscribers Redis has for each topic that matches this pattern.
+async fn subscriber_counts(redis: &redis::Client, pattern: &str) -> Vec<u64> {
     let mut connection = redis
         .get_multiplexed_async_connection()
         .await
         .expect("Redis should answer");
     let topics: Vec<String> = redis::cmd("PUBSUB")
         .arg("CHANNELS")
-        .arg(format!("{key_prefix}*"))
+        .arg(pattern)
         .query_async(&mut connection)
         .await
         .expect("Redis should answer");
@@ -236,26 +236,29 @@ async fn subscriber_counts(redis: &redis::Client, key_prefix: &str) -> Vec<u64> 
 async fn a_gateway_subscribes_once_however_many_clients_need_a_channel(db: PgPool) {
     let setup = Setup::new(db);
     let key_prefix = setup.gateway.redis.key_prefix.clone();
+    // Each connection also follows its user's own topic, so count only the channels.
+    let channels = format!("{key_prefix}events:channel:*");
+    let everything = format!("{key_prefix}*");
     let redis = redis::Client::open(env::var("REDIS_URL").unwrap()).unwrap();
     let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
     let grace = register_ok(&murmur, &grace()).await;
     let channel_id = shared_server(&murmur, &ada, &grace).await.channels[0].id;
-    assert!(subscriber_counts(&redis, &key_prefix).await.is_empty());
+    assert!(subscriber_counts(&redis, &everything).await.is_empty());
 
     let first = GatewayClient::identified(&murmur.gateway, &ada).await;
     let mut second = GatewayClient::identified(&murmur.gateway, &grace).await;
-    assert_eq!(subscriber_counts(&redis, &key_prefix).await, [1]);
+    assert_eq!(subscriber_counts(&redis, &channels).await, [1]);
 
     // The one who stays still gets messages.
     drop(first);
     let message = send_ok(&murmur, &ada, channel_id, "Still there?").await;
     assert_eq!(second.receive().await, message_create(2, &message));
-    assert_eq!(subscriber_counts(&redis, &key_prefix).await, [1]);
+    assert_eq!(subscriber_counts(&redis, &channels).await, [1]);
 
     drop(second);
     wait_until("unsubscribing", async || {
-        subscriber_counts(&redis, &key_prefix).await.is_empty()
+        subscriber_counts(&redis, &everything).await.is_empty()
     })
     .await;
 
