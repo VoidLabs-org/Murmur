@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { useEffect, useId } from "react";
+import { useId } from "react";
+
+import { useEscape } from "./useEscape";
 
 /**
  * A modal over the app, as in `s15-components`. Escape or a click on the scrim closes it.
@@ -19,15 +21,7 @@ export function Dialog({
   const titleId = useId();
   const descriptionId = useId();
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [onClose]);
+  useEscape(onClose);
 
   return (
     <div

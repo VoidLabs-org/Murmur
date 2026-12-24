@@ -49,7 +49,9 @@ Dark is the default theme. Both themes use the same token names.
 - Avatars use the accent colours, because the pastel backgrounds in `s04-main` are not tokens.
 - The top of the server rail shows the logo, not a button, until direct messages exist.
 - Until presence exists, the user bar says whether the app is connected, in place of "Online".
-- Until user settings exist, the user bar has a theme switch and Log out in place of the settings button.
+- User settings show only "Profile and appearance" until notifications exist. Log out sits in their sidebar, as in `s10-usr-profile`.
+- In user settings, a theme takes effect as soon as it is chosen and stays chosen on Cancel. "Save changes" saves the display name; Cancel, the close button and Escape leave without saving it.
+- The theme previews in user settings are drawn with each theme's tokens, not the colours in `s10-usr-profile`.
 - Invites are codes that people paste, not `murmur.app` links, until a link can open the app.
 - No board draws "Add a server". It opens a dialog in the style of the `s15-components` modal, with a segmented control to create a server or join with a code. A person without servers gets the same two choices in the message area.
 - Until server settings exist, the owner makes invites in an "Invite people" dialog, opened from a button beside the server's name. It holds the invite card from `s09-srv-roles`: the code with Copy, then Expires and Max uses. The list of active invites and Revoke wait for the Community features milestone.

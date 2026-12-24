@@ -1,5 +1,8 @@
-/* Copied from design boards s16-tokens-dark and s16-tokens-light. See docs/design.md. */
-:root[data-theme="dark"] {
+/*
+ * Copied from design boards s16-tokens-dark and s16-tokens-light. See docs/design.md.
+ * The page sets the theme on <html>. Any element can set its own, as the theme previews do.
+ */
+[data-theme="dark"] {
   color-scheme: dark;
   --bg-rail: #07080a;
   --bg-sidebar: #0c0e11;
@@ -24,7 +27,7 @@
   --avatar-ink: #07080a;
 }
 
-:root[data-theme="light"] {
+[data-theme="light"] {
   color-scheme: light;
   --bg-rail: #e4e7ee;
   --bg-sidebar: #eef0f5;

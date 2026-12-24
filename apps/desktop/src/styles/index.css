@@ -58,6 +58,9 @@
   --text-headline--line-height: 34px;
   --text-display: 40px;
   --text-display--line-height: 46px;
+  /* Initials in the large avatar of s10-usr-profile. */
+  --text-avatar: 32px;
+  --text-avatar--line-height: 40px;
 }
 
 @layer base {

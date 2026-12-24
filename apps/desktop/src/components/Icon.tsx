@@ -16,6 +16,9 @@ const PATHS = {
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   check: "M5 12l5 5L20 7",
   key: "M15 15a6 6 0 1 0-5.6-3.9L3 17.5V21h3.5v-2.5H9V16h2.4l1.7-1.7A6 6 0 0 0 15 15zM16.5 7.5h.01",
+  settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
+  monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
+  close: "M6 6l12 12M18 6L6 18",
 } as const;
 
 export type IconName = keyof typeof PATHS;
