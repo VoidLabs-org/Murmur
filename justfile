@@ -17,6 +17,10 @@ up:
 down:
     docker compose down
 
+# Delete the debug builds to free disk space; the next build starts from scratch
+clean:
+    cargo clean --profile dev
+
 # Run the API, gateway and desktop app together
 [parallel]
 dev: api gateway desktop

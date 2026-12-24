@@ -52,6 +52,13 @@ dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
 
+# Full debug symbols fill the disk. Line numbers are enough for backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Password hashing is far too slow without optimisation, even for development and tests.
 [profile.dev.package.argon2]
 opt-level = 3
