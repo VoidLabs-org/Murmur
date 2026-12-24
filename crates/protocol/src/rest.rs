@@ -249,8 +249,11 @@ pub struct ReplyPreview {
 #[ts(export, export_to = "index.ts")]
 pub struct OriginalMessage {
     pub author: User,
-    /// The start of the text. A long text is cut off.
+    /// The first 200 characters of the text.
     pub content: MessageText,
+    /// When the original was last edited, in milliseconds since 1970. Null if it never was. It
+    /// tells which of two previews is newer.
+    pub edited_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -260,9 +263,10 @@ pub struct SendMessageRequest {
     /// `Array.from(text).length` counts.
     pub content: MessageText,
     /// A random UUID for each new message. Trying again with the same one never sends it twice:
-    /// the reply is then 200 with the saved message, instead of 201.
+    /// the reply is then 200 with the saved message, instead of 201. If that message was deleted
+    /// since, the reply is "not found".
     pub nonce: Uuid,
-    /// A message in the same channel.
+    /// A message in the same channel that is not deleted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to_id: Option<Uuid>,
 }
@@ -270,6 +274,7 @@ pub struct SendMessageRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "index.ts")]
 pub struct EditMessageRequest {
+    /// The whole new text, by the same rules as a new message.
     pub content: MessageText,
 }
 

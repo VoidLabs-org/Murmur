@@ -272,8 +272,13 @@ fn message_update_of_a_reply() {
     let original = OriginalMessage {
         author: ada(),
         content: "Hello".into(),
+        edited_at_ms: Some(1_780_000_000_000),
     };
-    let original_json = json!({ "author": ada_json(), "content": "Hello" });
+    let original_json = json!({
+        "author": ada_json(),
+        "content": "Hello",
+        "edited_at_ms": 1_780_000_000_000_i64
+    });
     // The original is null once it is deleted.
     for (original, original_json) in [(Some(original), original_json), (None, Value::Null)] {
         assert_event(

@@ -15,7 +15,7 @@ use axum::{
     Json, Router,
     extract::{MatchedPath, Request},
     http::{HeaderValue, Method, header},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use murmur_auth::Auth;
 use murmur_common::{
@@ -86,7 +86,7 @@ pub async fn app(
 fn router(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(CLIENT_ORIGINS)
-        .allow_methods([Method::GET, Method::POST])
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
         // Without this, the webview cannot read how long a rate-limited client must wait.
         .expose_headers([header::RETRY_AFTER]);
@@ -101,6 +101,10 @@ fn router(state: AppState) -> Router {
         .route(
             "/v1/channels/{id}/messages",
             get(messages::history).post(messages::send),
+        )
+        .route(
+            "/v1/channels/{id}/messages/{message_id}",
+            patch(messages::edit).delete(messages::delete),
         )
         .route("/v1/servers/{id}/invites", post(servers::create_invite))
         .route("/v1/invites/{code}/accept", post(servers::accept_invite))
@@ -233,7 +237,10 @@ mod tests {
                 allowed,
                 "{origin}"
             );
-            assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_METHODS], "GET,POST");
+            assert_eq!(
+                headers[header::ACCESS_CONTROL_ALLOW_METHODS],
+                "GET,POST,PATCH,DELETE"
+            );
             assert_eq!(
                 headers[header::ACCESS_CONTROL_ALLOW_HEADERS],
                 "authorization,content-type"
