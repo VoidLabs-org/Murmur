@@ -86,6 +86,8 @@ Clients reach two services. Redis carries live events to the gateway and the eve
 5. Every gateway instance subscribed to that channel pushes the event to its connected clients.
 6. The same event goes onto the event stream, where AI workers pick it up for embeddings and moderation.
 
+Each connection also follows a topic of its own user. Creating or joining a server publishes `SERVER_CREATE` there after the commit, and the gateway then subscribes the connection to the server's channels before passing the event on. Messages sent between the commit and that moment reach the client only through the history route.
+
 **Reconnects.** Each client remembers the `seq` of the last event it saw. After a dropped connection it reconnects, sends that `seq` in a resume request and receives what it missed. If the gap is too large, it identifies again and refetches over REST.
 
 **Delivery guarantees.** Redis pub/sub is at-most-once, so a gateway that loses its Redis connection may miss events. It then ends its gateway sessions, so its clients identify again and refetch over REST. Postgres is the source of truth, so a reconciliation job re-queues messages that have no embedding yet, which covers a crash between the commit and the publish. A transactional outbox table is a stretch goal.

@@ -51,5 +51,7 @@ Dark is the default theme. Both themes use the same token names.
 - Until presence exists, the user bar says whether the app is connected, in place of "Online".
 - Until user settings exist, the user bar has a theme switch and Log out in place of the settings button.
 - Invites are codes that people paste, not `murmur.app` links, until a link can open the app.
+- No board draws "Add a server". It opens a dialog in the style of the `s15-components` modal, with a segmented control to create a server or join with a code. A person without servers gets the same two choices in the message area.
+- Until server settings exist, the owner makes invites in an "Invite people" dialog, opened from a button beside the server's name. It holds the invite card from `s09-srv-roles`: the code with Copy, then Expires and Max uses. The list of active invites and Revoke wait for the Community features milestone.
 - Messages written offline wait as "Sending…" and go out by themselves. "Not sent", with Retry and Delete, shows only if the server rejects a message or it has waited 5 minutes. `s14-st-problems` shows both behaviours for an offline message.
 - Inter is bundled with the app. The design file loads it from Google Fonts, which the app's security policy blocks.

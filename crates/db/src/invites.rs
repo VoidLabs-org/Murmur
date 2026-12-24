@@ -87,6 +87,14 @@ impl From<sqlx::Error> for AcceptError {
     }
 }
 
+/// What [`accept`] did.
+#[derive(Debug)]
+pub struct Accepted {
+    pub server: ServerWithChannels,
+    /// False if the user was a member already, so nothing changed.
+    pub joined: bool,
+}
+
 /// Makes the user a member of the invite's server and counts a use, or changes nothing.
 ///
 /// A user who is a member already gets the server back, and no use is counted, even if the invite
@@ -97,7 +105,7 @@ pub async fn accept(
     code: &str,
     max_servers: u32,
     max_members: u32,
-) -> Result<ServerWithChannels, AcceptError> {
+) -> Result<Accepted, AcceptError> {
     let mut transaction = db.begin().await?;
     // The same lock as creating a server, so that the user's limit holds for both.
     let memberships = lock_and_count_memberships(&mut transaction, user_id)
@@ -168,7 +176,10 @@ pub async fn accept(
         .await?
         .ok_or(AcceptError::Invalid)?;
     transaction.commit().await?;
-    Ok(server)
+    Ok(Accepted {
+        server,
+        joined: !already_member,
+    })
 }
 
 #[cfg(test)]

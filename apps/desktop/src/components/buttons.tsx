@@ -36,3 +36,42 @@ export function LinkButton({ onClick, children }: { onClick: () => void; childre
     </button>
   );
 }
+
+const BUTTON_VARIANTS = {
+  primary: "bg-accent text-accent-ink",
+  secondary: "bg-surface border-border border",
+  ghost: "text-secondary hover:bg-surface-hover",
+} as const;
+
+const BUTTON_SIZES = {
+  md: "h-9 px-3.5",
+  sm: "text-field-label h-7 px-2.5",
+} as const;
+
+/** The design's everyday button, as in `s15-components`: for dialogs, cards and notices. */
+export function Button({
+  variant,
+  size = "md",
+  type = "button",
+  disabled,
+  onClick,
+  children,
+}: {
+  variant: keyof typeof BUTTON_VARIANTS;
+  size?: keyof typeof BUTTON_SIZES;
+  type?: "button" | "submit";
+  disabled?: boolean;
+  onClick?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type={type}
+      disabled={disabled}
+      onClick={onClick}
+      className={`rounded-panel inline-flex flex-none cursor-pointer items-center justify-center gap-2 font-semibold whitespace-nowrap disabled:opacity-45 ${BUTTON_SIZES[size]} ${BUTTON_VARIANTS[variant]}`}
+    >
+      {children}
+    </button>
+  );
+}

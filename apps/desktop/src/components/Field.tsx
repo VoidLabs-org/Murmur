@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 
 export type FieldProps = {
   label: string;
-  icon: IconName;
+  icon?: IconName;
   error?: string;
   hint?: ReactNode;
   /** A button at the end of the field. */
@@ -28,9 +28,11 @@ export function Field({ label, icon, error, hint, action, ...input }: FieldProps
           error ? "border-danger" : "border-border"
         }`}
       >
-        <span className="text-muted">
-          <Icon name={icon} />
-        </span>
+        {icon && (
+          <span className="text-muted">
+            <Icon name={icon} />
+          </span>
+        )}
         <input
           id={id}
           aria-invalid={error ? true : undefined}

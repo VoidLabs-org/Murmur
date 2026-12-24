@@ -115,9 +115,10 @@ async fn serve(socket: &mut WebSocket, state: &AppState) -> Result<Infallible, E
         .unwrap_or(Err(End::Close(CloseCode::NotIdentified)))?;
     // Checked only here, so a token that expires or a logout later does not close the connection.
     // The socket is not read meanwhile, so a stalled database must not hold the connection.
-    let (ready, mut events) = timeout(settings.ready_timeout, prepare_ready(state, &token))
-        .await
-        .unwrap_or_else(|_| Err(End::Failed(anyhow!("preparing READY took too long"))))?;
+    let (ready, user_id, mut events) =
+        timeout(settings.ready_timeout, prepare_ready(state, &token))
+            .await
+            .unwrap_or_else(|_| Err(End::Failed(anyhow!("preparing READY took too long"))))?;
     drop(token);
 
     let mut deadline = Instant::now() + settings.heartbeat_timeout;
@@ -125,7 +126,8 @@ async fn serve(socket: &mut WebSocket, state: &AppState) -> Result<Infallible, E
     let mut seq = 1;
     before(deadline, send(socket, Some(seq), ready)).await?;
     loop {
-        let heartbeat = pass_on_events_until_heartbeat(socket, &mut events, &mut seq);
+        let heartbeat =
+            pass_on_events_until_heartbeat(socket, &state.db, user_id, &mut events, &mut seq);
         before(deadline, heartbeat).await?;
         deadline = Instant::now() + settings.heartbeat_timeout;
     }
@@ -168,7 +170,11 @@ async fn greet(socket: &mut WebSocket, heartbeat_interval: Duration) -> Result<S
 
 /// Checks an access token and its session, then collects what its user needs to start. The listener
 /// holds every event since before that was read, so that none is lost before `READY` is sent.
-async fn prepare_ready(state: &AppState, token: &Secret) -> Result<(GatewayOp, Listener), End> {
+/// Also returns the user's ID.
+async fn prepare_ready(
+    state: &AppState,
+    token: &Secret,
+) -> Result<(GatewayOp, Uuid, Listener), End> {
     let access = state
         .access_tokens
         .check(token.expose())
@@ -186,27 +192,32 @@ async fn prepare_ready(state: &AppState, token: &Secret) -> Result<(GatewayOp, L
         let servers = servers::list_with_channels_for_member(&state.db, user.id).await?;
         let topics_now = readable_topics(&state.db, user.id).await?;
         if topics_now == topics {
+            let user_id = user.id;
             let ready = GatewayOp::Ready {
                 gateway_session_id: Uuid::now_v7(),
                 user,
                 servers,
             };
-            return Ok((ready, events));
+            return Ok((ready, user_id, events));
         }
         // The user's channels changed meanwhile, so `READY` could hold one that is not followed.
         topics = topics_now;
     }
 }
 
-/// Returns what the user may receive events about.
+/// Returns what the user may receive events about: their own, and the channels they can read.
 async fn readable_topics(db: &PgPool, user_id: Uuid) -> murmur_db::Result<HashSet<Topic>> {
     let channels = ChannelPermissions::readable_channels(db, user_id).await?;
-    Ok(channels.into_iter().map(Topic::Channel).collect())
+    let mut topics: HashSet<_> = channels.into_iter().map(Topic::Channel).collect();
+    topics.insert(Topic::User(user_id));
+    Ok(topics)
 }
 
 /// Sends events until the next heartbeat, then acknowledges it. `seq` is the last one used.
 async fn pass_on_events_until_heartbeat(
     socket: &mut WebSocket,
+    db: &PgPool,
+    user_id: Uuid,
     events: &mut Listener,
     seq: &mut u64,
 ) -> Result<(), End> {
@@ -216,6 +227,13 @@ async fn pass_on_events_until_heartbeat(
             op = receive(socket) => op?,
             event = events.next() => {
                 let event = event.ok_or_else(|| End::Failed(anyhow!("live events were lost")))?;
+                if matches!(event, GatewayOp::ServerCreate(_)) {
+                    // The user created or joined a server, so follow its channels before the
+                    // client hears of it. The database decides which ones, not the event.
+                    // Messages sent between the commit and now are only in the history.
+                    let topics = readable_topics(db, user_id).await?;
+                    events.follow(topics).await.map_err(End::Failed)?;
+                }
                 *seq += 1;
                 send(socket, Some(*seq), event).await?;
                 continue;

@@ -3,16 +3,23 @@ use axum::{
     extract::{FromRequest, Path, Request, State},
     http::StatusCode,
 };
-use murmur_common::error::ApiError;
+use std::sync::Arc;
+
+use murmur_common::{
+    error::ApiError,
+    events::{Publisher, Topic},
+};
 use murmur_db::{
-    invites::{self, ALLOWED_MAX_USES, AcceptError},
+    PgPool,
+    invites::{self, ALLOWED_MAX_USES, AcceptError, Accepted},
     permissions::ServerRole,
     servers::{self, CreateServerError, NewServer},
 };
 use murmur_protocol::{
-    CreateInviteRequest, CreateServerRequest, ErrorCode, Invite, InviteExpiry, ServerList,
-    ServerWithChannels,
+    CreateInviteRequest, CreateServerRequest, ErrorCode, GatewayOp, Invite, InviteExpiry,
+    ServerList, ServerWithChannels,
 };
+use tracing::Instrument;
 use uuid::Uuid;
 
 use crate::{AppState, auth::Authenticated, json::JsonBody, page::PageParams};
@@ -24,7 +31,17 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<ServerWithChannels>), ApiError> {
     let server = NewServer::parse(request).map_err(ApiError::validation_failed)?;
     let max_servers = state.max_servers_per_user;
-    match servers::create(&state.db, access.user_id, server, max_servers).await {
+    let created = create_and_announce(
+        state.db.clone(),
+        state.events.clone(),
+        access.user_id,
+        server,
+        max_servers,
+    );
+    // A task of its own, because a client that hangs up stops this handler. A server saved but not
+    // announced would not show on the user's open connections until they reconnect.
+    let created = state.background.spawn(created.in_current_span()).await?;
+    match created {
         Ok(created) => Ok((StatusCode::CREATED, Json(created))),
         Err(CreateServerError::LimitReached) => Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -38,6 +55,24 @@ pub async fn create(
         )),
         Err(CreateServerError::Other(error)) => Err(error.into()),
     }
+}
+
+async fn create_and_announce(
+    db: PgPool,
+    events: Arc<Publisher>,
+    owner_id: Uuid,
+    server: NewServer,
+    max_servers: u32,
+) -> Result<ServerWithChannels, CreateServerError> {
+    let created = servers::create(&db, owner_id, server, max_servers).await?;
+    announce(&events, owner_id, &created).await;
+    Ok(created)
+}
+
+/// Tells the user's open connections about a server they now belong to, so that they follow it.
+async fn announce(events: &Publisher, user_id: Uuid, server: &ServerWithChannels) {
+    let event = GatewayOp::ServerCreate(server.clone());
+    events.publish(Topic::User(user_id), &event).await;
 }
 
 pub async fn list(
@@ -98,7 +133,17 @@ pub async fn accept_invite(
 ) -> Result<Json<ServerWithChannels>, ApiError> {
     let max_servers = state.max_servers_per_user;
     let max_members = state.max_members_per_server;
-    match invites::accept(&state.db, access.user_id, &code, max_servers, max_members).await {
+    let accepted = accept_and_announce(
+        state.db.clone(),
+        state.events.clone(),
+        access.user_id,
+        code,
+        max_servers,
+        max_members,
+    );
+    // A task of its own, for the same reason as creating a server.
+    let accepted = state.background.spawn(accepted.in_current_span()).await?;
+    match accepted {
         Ok(server) => Ok(Json(server)),
         Err(AcceptError::Invalid) => Err(ApiError::new(
             StatusCode::NOT_FOUND,
@@ -122,4 +167,21 @@ pub async fn accept_invite(
         )),
         Err(AcceptError::Other(error)) => Err(error.into()),
     }
+}
+
+async fn accept_and_announce(
+    db: PgPool,
+    events: Arc<Publisher>,
+    user_id: Uuid,
+    code: String,
+    max_servers: u32,
+    max_members: u32,
+) -> Result<ServerWithChannels, AcceptError> {
+    let Accepted { server, joined } =
+        invites::accept(&db, user_id, &code, max_servers, max_members).await?;
+    // A member who accepts again changes nothing, so nothing is announced.
+    if joined {
+        announce(&events, user_id, &server).await;
+    }
+    Ok(server)
 }
