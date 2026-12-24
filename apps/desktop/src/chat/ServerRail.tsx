@@ -1,6 +1,7 @@
 import type { ServerWithChannels } from "@murmur/protocol";
 
 import { initials } from "../components/Avatar";
+import { Icon } from "../components/Icon";
 import { Logo } from "../components/Logo";
 
 /** The column of server tiles on the left, as in `s04-main`. `servers` is null while loading. */
@@ -8,10 +9,13 @@ export function ServerRail({
   servers,
   selectedId,
   onSelect,
+  onAdd,
 }: {
   servers: ServerWithChannels[] | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /** Opens "Add a server". */
+  onAdd: () => void;
 }) {
   return (
     <nav aria-label="Servers" className="flex w-16 flex-none flex-col items-center gap-2 pt-1">
@@ -22,14 +26,25 @@ export function ServerRail({
       {servers === null ? (
         <ServerTileSkeletons />
       ) : (
-        servers.map((server) => (
-          <ServerTile
-            key={server.id}
-            server={server}
-            selected={server.id === selectedId}
-            onSelect={onSelect}
-          />
-        ))
+        <>
+          {servers.map((server) => (
+            <ServerTile
+              key={server.id}
+              server={server}
+              selected={server.id === selectedId}
+              onSelect={onSelect}
+            />
+          ))}
+          <button
+            type="button"
+            aria-label="Add a server"
+            title="Add a server"
+            onClick={onAdd}
+            className="rounded-tile border-muted text-muted hover:bg-surface-hover hover:text-primary grid size-11 flex-none cursor-pointer place-items-center border-[1.5px] border-dashed"
+          >
+            <Icon name="plus" size={18} />
+          </button>
+        </>
       )}
     </nav>
   );

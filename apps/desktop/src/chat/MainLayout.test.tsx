@@ -1,37 +1,12 @@
-import type { Channel, GatewayFrame, ServerWithChannels } from "@murmur/protocol";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { Channel, ServerWithChannels } from "@murmur/protocol";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { App } from "../App";
-import { SessionProvider } from "../auth/session";
 import { endSession, keychainSettled } from "../http";
+import { fakeApi, logIn, logInWith, ready, send } from "../testing/app";
 import { fakeGateway, lastSocket, sockets } from "../testing/socket";
 import { applyTheme } from "../theme";
-
-const user = { id: "u1", username: "ada", display_name: "Ada", email: "ada@example.com" };
-
-let accessToken = "access-1";
-
-/** Fakes the API: logging in works, and refreshing hands out the next access token. */
-function fakeApi() {
-  accessToken = "access-1";
-  let refreshes = 0;
-  vi.stubGlobal("fetch", (url: string) => {
-    const path = new URL(url).pathname;
-    if (path === "/v1/auth/login")
-      return Response.json({ user, access_token: accessToken, refresh_token: "refresh-1" });
-    if (path === "/v1/auth/refresh") {
-      refreshes += 1;
-      accessToken = `access-${refreshes + 1}`;
-      return Response.json({
-        access_token: accessToken,
-        refresh_token: `refresh-${refreshes + 1}`,
-      });
-    }
-    return new Response(null, { status: 204 });
-  });
-}
 
 beforeEach(() => {
   applyTheme("dark");
@@ -74,48 +49,6 @@ const tidal: ServerWithChannels = {
   name: "Tidal Lab",
   channels: [channel("c3", "lab-notes")],
 };
-
-let seq = 0;
-
-/** Sends an event from the gateway, numbered as the gateway numbers them. */
-function send(frame: Omit<GatewayFrame, "seq">) {
-  seq += 1;
-  act(() => {
-    lastSocket().receive({ ...frame, seq } as GatewayFrame);
-  });
-}
-
-function ready(servers: ServerWithChannels[]) {
-  seq = 0;
-  send({ op: "READY", d: { gateway_session_id: "g1", user, servers } });
-}
-
-/** Logs in and waits for the app to open its WebSocket. */
-async function logIn() {
-  render(
-    <SessionProvider>
-      <App />
-    </SessionProvider>,
-  );
-  await screen.findByRole("heading", { name: "Welcome back" });
-  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ada@example.com" } });
-  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
-  fireEvent.click(screen.getByRole("button", { name: "Log in" }));
-  await screen.findByLabelText("Servers");
-  // The rail can show before the effect that connects has run.
-  await waitFor(() => {
-    expect(sockets).toHaveLength(1);
-  });
-}
-
-/** Logs in, and the gateway says hello and sends READY with these servers. */
-async function logInWith(servers: ServerWithChannels[]) {
-  await logIn();
-  act(() => {
-    lastSocket().hello();
-  });
-  ready(servers);
-}
 
 const rail = () => within(screen.getByRole("navigation", { name: "Servers" }));
 const channels = () => within(screen.getByRole("navigation", { name: "Channels" }));
@@ -181,7 +114,6 @@ test("the layout leaves out controls that do not work yet", async () => {
   await logInWith([fernwood]);
   for (const name of [
     "Direct messages",
-    "Add a server",
     "Search",
     "Pinned messages",
     "Hide member list",
