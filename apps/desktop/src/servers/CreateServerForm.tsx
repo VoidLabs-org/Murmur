@@ -32,6 +32,11 @@ export function CreateServerForm({
       setNameError("Enter a name for the server.");
       return;
     }
+    // Counted in code points, as the server counts characters, so most emoji count once.
+    if (Array.from(trimmed).length > MAX_NAME) {
+      setNameError(`Use at most ${MAX_NAME} characters.`);
+      return;
+    }
     setNameError(undefined);
     setBusy(true);
     try {
@@ -51,7 +56,6 @@ export function CreateServerForm({
         label="Server name"
         placeholder="Fernwood Studio"
         autoFocus
-        maxLength={MAX_NAME}
         value={name}
         error={nameError}
         onChange={(event) => {

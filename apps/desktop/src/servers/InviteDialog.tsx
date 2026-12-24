@@ -6,14 +6,14 @@ import type {
 } from "@murmur/protocol";
 import { useState } from "react";
 
-import { describeFailure } from "../auth/errors";
 import { Button } from "../components/buttons";
 import { Dialog } from "../components/Dialog";
 import { Field } from "../components/Field";
 import { FormError } from "../components/FormError";
 import { Icon } from "../components/Icon";
 import { Select } from "../components/Select";
-import { ApiError, request } from "../http";
+import { request } from "../http";
+import { describeServerFailure } from "./errors";
 
 type MaxUses = "1" | "10" | "100" | "unlimited";
 
@@ -58,11 +58,7 @@ export function InviteDialog({
       setInvite(created);
       setCopied(false);
     } catch (error) {
-      setFailure(
-        error instanceof ApiError && error.code === "forbidden"
-          ? "Only the owner of the server can create invites."
-          : describeFailure(error),
-      );
+      setFailure(describeServerFailure(error, "invite"));
     } finally {
       setBusy(false);
     }

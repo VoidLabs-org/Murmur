@@ -21,6 +21,8 @@ afterEach(async () => {
   endSession();
   await keychainSettled();
   clearMocks();
+  // jsdom has no clipboard: remove the fake that the invite tests add.
+  Reflect.deleteProperty(navigator, "clipboard");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -164,6 +166,21 @@ test("creating a server past the limit says why", async () => {
   ).toBeTruthy();
 });
 
+test("a name over 100 characters is caught, counting each emoji once", async () => {
+  await start([kiln], ({ path }) =>
+    path === "/v1/servers" ? Response.json(kiln, { status: 201 }) : undefined,
+  );
+  fireEvent.click(rail().getByRole("button", { name: "Add a server" }));
+  fireEvent.change(dialog().getByLabelText("Server name"), { target: { value: "🏺".repeat(101) } });
+  fireEvent.click(dialog().getByRole("button", { name: "Create server" }));
+  expect(dialog().getByText("Use at most 100 characters.")).toBeTruthy();
+
+  fireEvent.change(dialog().getByLabelText("Server name"), { target: { value: "🏺".repeat(100) } });
+  fireEvent.click(dialog().getByRole("button", { name: "Create server" }));
+  await screen.findByRole("heading", { name: "Kiln Club", level: 2 });
+  expect(posts("/v1/servers")).toHaveLength(1);
+});
+
 test("Escape closes Add a server", async () => {
   await start([kiln]);
   fireEvent.click(rail().getByRole("button", { name: "Add a server" }));
@@ -256,4 +273,18 @@ test("only the owner sees the invite controls", async () => {
   expect(screen.getByRole("button", { name: "Invite people" })).toBeTruthy();
   fireEvent.click(rail().getByRole("button", { name: "Fernwood Studio" }));
   expect(screen.queryByRole("button", { name: "Invite people" })).toBeNull();
+});
+
+test("an invite the server refuses says only the owner can create them", async () => {
+  await start([kiln], ({ path }) =>
+    path === "/v1/servers/s9/invites"
+      ? failure(403, "forbidden", "Only the owner can create invites.")
+      : undefined,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Invite people" }));
+  fireEvent.click(dialog().getByRole("button", { name: "Create invite" }));
+  expect(
+    await dialog().findByText("Only the owner of the server can create invites."),
+  ).toBeTruthy();
+  expect(dialog().queryByLabelText("Invite code")).toBeNull();
 });

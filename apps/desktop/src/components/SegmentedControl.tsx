@@ -27,7 +27,7 @@ export function SegmentedControl<T extends string>({
             onClick={() => {
               onChange(option.value);
             }}
-            className={`h-7.5 flex-1 cursor-pointer rounded-md px-3.5 text-center font-semibold ${
+            className={`h-7.5 flex-1 rounded-tag cursor-pointer px-3.5 text-center font-semibold ${
               on ? "bg-surface text-primary ring-border ring-1" : "text-muted"
             }`}
           >
