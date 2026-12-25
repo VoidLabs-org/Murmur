@@ -11,6 +11,8 @@ export const user = { id: "u1", username: "ada", display_name: "Ada", email: "ad
 export interface Call {
   method: string;
   path: string;
+  /** The query string, such as `after` and `limit`. */
+  query: URLSearchParams;
   authorization: string | null;
   body: unknown;
 }
@@ -34,9 +36,11 @@ export function fakeApi(route: Route = () => undefined) {
   let refreshes = 0;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
+    const parsed = new URL(url);
     const call: Call = {
       method: init.method ?? "GET",
-      path: new URL(url).pathname,
+      path: parsed.pathname,
+      query: parsed.searchParams,
       authorization: headers.get("Authorization"),
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     };

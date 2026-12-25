@@ -19,6 +19,8 @@ const PATHS = {
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
   monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
   close: "M6 6l12 12M18 6L6 18",
+  users:
+    "M16 20v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 18.5V20M10 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM20 20v-1.5a3.5 3.5 0 0 0-2.5-3.35M15.5 4.2a3.5 3.5 0 0 1 0 6.6",
 } as const;
 
 export type IconName = keyof typeof PATHS;

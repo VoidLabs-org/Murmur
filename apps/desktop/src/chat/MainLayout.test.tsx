@@ -116,7 +116,8 @@ test("the layout leaves out controls that do not work yet", async () => {
     "Direct messages",
     "Search",
     "Pinned messages",
-    "Hide member list",
+    // The member list waits for presence in the backend.
+    /member list/,
     /server menu/,
     /Catch up/,
   ]) {
@@ -297,7 +298,10 @@ test("logging out closes the WebSocket and connects no more", async () => {
   const socket = lastSocket();
   await logOut();
   await screen.findByRole("heading", { name: "Welcome back" });
-  expect(socket.readyState).toBe(3);
+  // React closes it as the layout unmounts, which can come just after the login screen shows.
+  await waitFor(() => {
+    expect(socket.readyState).toBe(3);
+  });
   await new Promise((resolve) => setTimeout(resolve, 1200));
   expect(sockets).toHaveLength(1);
 });

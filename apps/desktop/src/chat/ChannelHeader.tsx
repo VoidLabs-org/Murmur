@@ -1,7 +1,18 @@
 import type { Channel } from "@murmur/protocol";
 
-/** The channel's name and topic above the messages, as in `s04-main`. */
-export function ChannelHeader({ channel }: { channel: Channel }) {
+import { IconButton } from "../components/IconButton";
+
+/** The channel's name and topic above the messages, and the member list button, as in `s04-main`. */
+export function ChannelHeader({
+  channel,
+  membersShown,
+  onToggleMembers,
+}: {
+  channel: Channel;
+  membersShown: boolean;
+  /** Leave it out to leave out the button, while the member list is switched off. */
+  onToggleMembers?: () => void;
+}) {
   return (
     <header className="border-border flex h-14 flex-none items-center gap-3 border-b px-4">
       <span aria-hidden="true" className="text-heading text-muted">
@@ -15,6 +26,16 @@ export function ChannelHeader({ channel }: { channel: Channel }) {
             {channel.topic}
           </p>
         </>
+      )}
+      {onToggleMembers && (
+        <span className="ml-auto flex">
+          <IconButton
+            icon="users"
+            label={membersShown ? "Hide member list" : "Show member list"}
+            active={membersShown}
+            onClick={onToggleMembers}
+          />
+        </span>
       )}
     </header>
   );
