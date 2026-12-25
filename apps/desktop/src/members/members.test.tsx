@@ -17,6 +17,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const fernwood: ServerWithChannels = {
@@ -58,6 +59,8 @@ function memberPage(call: Call): Response | undefined {
 }
 
 beforeEach(() => {
+  // Presence waits for the backend, so it is switched off in the app until then.
+  vi.stubEnv("VITE_PRESENCE", "on");
   applyTheme("dark");
   mockIPC((command) => (command === "load_sign_in" ? null : undefined));
   membersOf = {
@@ -319,4 +322,35 @@ test("the user bar shows the presence the gateway reports for the person", async
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual(["User settings"]);
+});
+
+test("input in the app shows the person online, whatever the gateway said before", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await logInWith([fernwood]);
+  await screen.findByRole("listitem", { name: "Ada, online" });
+  act(() => {
+    vi.advanceTimersByTime(10 * 60_000);
+  });
+  send({ op: "PRESENCE_UPDATE", d: { user_id: user.id, presence: "idle" } });
+  expect(userBar().getByText("Idle")).toBeTruthy();
+
+  // The gateway need not echo the person's own change back to them.
+  fireEvent.keyDown(document.body, { key: "a" });
+  expect(presenceSent()).toEqual(["idle", "online"]);
+  expect(userBar().getByText("Online")).toBeTruthy();
+  expect(memberList().getByRole("listitem", { name: "Ada, online" })).toBeTruthy();
+});
+
+test("until the backend has presence, the app leaves out the member list and reports nothing", async () => {
+  vi.stubEnv("VITE_PRESENCE", undefined);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await logInWith([fernwood]);
+  act(() => {
+    vi.advanceTimersByTime(10 * 60_000);
+  });
+  expect(screen.queryByRole("complementary", { name: "Members" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /member list/ })).toBeNull();
+  expect(userBar().getByText("Connected")).toBeTruthy();
+  expect(presenceSent()).toEqual([]);
+  expect(memberCalls("s1")).toHaveLength(0);
 });

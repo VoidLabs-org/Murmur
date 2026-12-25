@@ -10,7 +10,8 @@ export function ChannelHeader({
 }: {
   channel: Channel;
   membersShown: boolean;
-  onToggleMembers: () => void;
+  /** Leave it out to leave out the button, while the member list is switched off. */
+  onToggleMembers?: () => void;
 }) {
   return (
     <header className="border-border flex h-14 flex-none items-center gap-3 border-b px-4">
@@ -26,14 +27,16 @@ export function ChannelHeader({
           </p>
         </>
       )}
-      <span className="ml-auto flex">
-        <IconButton
-          icon="users"
-          label={membersShown ? "Hide member list" : "Show member list"}
-          active={membersShown}
-          onClick={onToggleMembers}
-        />
-      </span>
+      {onToggleMembers && (
+        <span className="ml-auto flex">
+          <IconButton
+            icon="users"
+            label={membersShown ? "Hide member list" : "Show member list"}
+            active={membersShown}
+            onClick={onToggleMembers}
+          />
+        </span>
+      )}
     </header>
   );
 }

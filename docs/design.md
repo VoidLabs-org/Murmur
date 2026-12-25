@@ -48,7 +48,7 @@ Dark is the default theme. Both themes use the same token names.
 - Avatars show initials until photo uploads exist.
 - Avatars use the accent colours, because the pastel backgrounds in `s04-main` are not tokens.
 - The top of the server rail shows the logo, not a button, until direct messages exist.
-- The user bar shows the person's presence, Online or Idle, and says "Connecting…" while the app is not connected. Presence is set automatically, so the user bar has no control for it.
+- Until presence exists, the user bar says whether the app is connected, in place of "Online". The member list and the user bar's presence are built but stay switched off until the API and gateway serve presence ([#42](https://github.com/VoidLabs-org/Murmur/issues/42)). `VITE_PRESENCE=on` shows them for development.
 - User settings show only "Profile and appearance" until notifications exist. Log out sits in their sidebar, as in `s10-usr-profile`.
 - In user settings, a theme takes effect as soon as it is chosen and stays chosen on Cancel. "Save changes" saves the display name; Cancel, the close button and Escape leave without saving it.
 - The theme previews in user settings are drawn with each theme's tokens, not the colours in `s10-usr-profile`.

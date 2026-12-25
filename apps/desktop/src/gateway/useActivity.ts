@@ -8,12 +8,13 @@ const INPUTS = ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"] 
 
 /**
  * Idle after 10 minutes without input in the app, and online again at the next input. Nobody sets
- * it by hand.
+ * it by hand. While `enabled` is false it stays online.
  */
-export function useActivity(): ActivePresence {
+export function useActivity(enabled: boolean): ActivePresence {
   const [presence, setPresence] = useState<ActivePresence>("online");
 
   useEffect(() => {
+    if (!enabled) return;
     const goIdle = () => {
       setPresence("idle");
     };
@@ -30,7 +31,7 @@ export function useActivity(): ActivePresence {
       clearTimeout(timer);
       for (const type of INPUTS) window.removeEventListener(type, onInput, { capture: true });
     };
-  }, []);
+  }, [enabled]);
 
-  return presence;
+  return enabled ? presence : "online";
 }

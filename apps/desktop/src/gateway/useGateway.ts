@@ -18,8 +18,9 @@ export function useGateway(activity: ActivePresence): {
   servers: Servers;
   status: GatewayStatus;
   /**
-   * The person's own presence, or null while not connected. The gateway's word wins, since they
-   * may be active on another computer; until it says anything, this app's activity.
+   * The person's own presence, or null while not connected. Input in this app makes them online,
+   * since any active connection does. While this app is idle, the gateway's word wins, since they
+   * may be active on another computer.
    */
   presence: Presence | null;
   /** Shows a server the person just created or joined, before the gateway announces it. */
@@ -81,7 +82,8 @@ export function useGateway(activity: ActivePresence): {
     };
   }, []);
 
-  const presence = status === "ready" ? (reported ?? activity) : null;
+  const presence =
+    status !== "ready" ? null : activity === "online" ? "online" : (reported ?? "idle");
 
   return { servers, status, presence, addServer, subscribe };
 }

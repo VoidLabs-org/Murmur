@@ -112,7 +112,15 @@ test("a person without servers is told so", async () => {
 
 test("the layout leaves out controls that do not work yet", async () => {
   await logInWith([fernwood]);
-  for (const name of ["Direct messages", "Search", "Pinned messages", /server menu/, /Catch up/]) {
+  for (const name of [
+    "Direct messages",
+    "Search",
+    "Pinned messages",
+    // The member list waits for presence in the backend.
+    /member list/,
+    /server menu/,
+    /Catch up/,
+  ]) {
     expect(screen.queryByRole("button", { name })).toBeNull();
   }
   expect(screen.queryByRole("textbox")).toBeNull();
@@ -259,7 +267,7 @@ test("after connecting again, READY replaces the servers and the waits start ove
   expect(lastSocket().ops()).toEqual(["IDENTIFY"]);
   ready([tidal]);
   expect(rail().queryByRole("button", { name: "Fernwood Studio" })).toBeNull();
-  expect(screen.getByText("Online")).toBeTruthy();
+  expect(screen.getByText("Connected")).toBeTruthy();
 
   const count = sockets.length;
   act(() => {

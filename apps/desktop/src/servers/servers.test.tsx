@@ -147,10 +147,7 @@ test("an empty code or name is caught before anything is sent", async () => {
   fireEvent.click(dialog().getByRole("button", { name: "Join with a code" }));
   fireEvent.click(dialog().getByRole("button", { name: "Join server" }));
   expect(dialog().getByText("Enter the invite code you were sent.")).toBeTruthy();
-  // The member list reads; the dialog must have sent nothing.
-  expect(
-    calls.filter((call) => call.method !== "GET" && !call.path.startsWith("/v1/auth/")),
-  ).toEqual([]);
+  expect(calls.filter((call) => !call.path.startsWith("/v1/auth/"))).toEqual([]);
 });
 
 test("creating a server past the limit says why", async () => {
