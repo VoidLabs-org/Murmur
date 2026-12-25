@@ -20,6 +20,8 @@ pub struct Settings {
     pub max_servers_per_user: u32,
     /// How many members a server can have, its owner included.
     pub max_members_per_server: u32,
+    /// How many channels a server can have.
+    pub max_channels_per_server: u32,
 }
 
 impl Settings {
@@ -36,6 +38,7 @@ impl Settings {
             refresh_limit_per_ip: RateLimit::new(30, Duration::from_mins(1)),
             max_servers_per_user: 100,
             max_members_per_server: 1000,
+            max_channels_per_server: 100,
         }
     }
 }

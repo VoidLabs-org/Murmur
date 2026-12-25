@@ -18,7 +18,11 @@ use murmur_common::{
     error::ApiError,
     events::{Listener, Topic},
 };
-use murmur_db::{PgPool, permissions::ChannelPermissions, servers, users};
+use murmur_db::{
+    PgPool,
+    permissions::{ChannelPermissions, ServerRole},
+    servers, users,
+};
 use murmur_protocol::{
     ClientFrame, ClientOp, CloseCode, ErrorCode, GatewayFrame, GatewayOp, Secret,
 };
@@ -205,10 +209,13 @@ async fn prepare_ready(
     }
 }
 
-/// Returns what the user may receive events about: their own, and the channels they can read.
+/// Returns what the user may receive events about: their own, their servers, and the channels they
+/// can read.
 async fn readable_topics(db: &PgPool, user_id: Uuid) -> murmur_db::Result<HashSet<Topic>> {
+    let servers = ServerRole::servers_of(db, user_id).await?;
     let channels = ChannelPermissions::readable_channels(db, user_id).await?;
     let mut topics: HashSet<_> = channels.into_iter().map(Topic::Channel).collect();
+    topics.extend(servers.into_iter().map(Topic::Server));
     topics.insert(Topic::User(user_id));
     Ok(topics)
 }
@@ -226,13 +233,47 @@ async fn pass_on_events_until_heartbeat(
         let received = tokio::select! {
             op = receive(socket) => op?,
             event = events.next() => {
-                let event = event.ok_or_else(|| End::Failed(anyhow!("live events were lost")))?;
-                if matches!(event, GatewayOp::ServerCreate(_)) {
-                    // The user created or joined a server, so follow its channels before the
-                    // client hears of it. The database decides which ones, not the event.
-                    // Messages sent between the commit and now are only in the history.
-                    let topics = readable_topics(db, user_id).await?;
-                    events.follow(topics).await.map_err(End::Failed)?;
+                let mut event =
+                    event.ok_or_else(|| End::Failed(anyhow!("live events were lost")))?;
+                // Follow what the user can read now, before the client hears of the change.
+                // Messages sent between the commit and now are only in the history.
+                match &event {
+                    // The user created or joined a server. The database decides which channels
+                    // to follow, not the event.
+                    GatewayOp::ServerCreate(_) => {
+                        let topics = readable_topics(db, user_id).await?;
+                        events.follow(topics).await.map_err(End::Failed)?;
+                    }
+                    // Only this channel changes, so only it is checked. Every member of a big
+                    // server hears of it at once, and reading all their channels again would
+                    // flood the database.
+                    GatewayOp::ChannelCreate { channel, .. } => {
+                        let readable = ChannelPermissions::find(db, channel.id, user_id)
+                            .await?
+                            .is_some_and(ChannelPermissions::can_read_messages);
+                        if readable {
+                            let mut topics = events.topics().clone();
+                            topics.insert(Topic::Channel(channel.id));
+                            events.follow(topics).await.map_err(End::Failed)?;
+                        }
+                    }
+                    GatewayOp::ChannelDelete { channel_id, .. } => {
+                        let mut topics = events.topics().clone();
+                        if topics.remove(&Topic::Channel(*channel_id)) {
+                            events.follow(topics).await.map_err(End::Failed)?;
+                        }
+                    }
+                    _ => {}
+                }
+                if let GatewayOp::ServerCreate(server) = &event {
+                    // Its channels may have changed after the event was published and before this
+                    // connection followed the server. Read them again, now that no change can be
+                    // missed. A later event may then repeat a change that this already holds.
+                    let mut connection = db.acquire().await?;
+                    let fresh = servers::find_with_channels(&mut connection, server.server.id);
+                    if let Some(fresh) = fresh.await? {
+                        event = GatewayOp::ServerCreate(fresh);
+                    }
                 }
                 *seq += 1;
                 send(socket, Some(*seq), event).await?;

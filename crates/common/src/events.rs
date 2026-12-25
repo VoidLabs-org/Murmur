@@ -15,6 +15,8 @@ pub use subscriber::{Listener, Subscriber};
 pub enum Topic {
     /// The messages of a channel, for everyone who can read it.
     Channel(Uuid),
+    /// Changes to a server, such as its channels, for every member.
+    Server(Uuid),
     /// Changes to one user's own servers, such as one they created or joined, for every connection
     /// of that user.
     User(Uuid),
@@ -25,6 +27,7 @@ impl Topic {
     fn redis_name(self, key_prefix: &str) -> String {
         match self {
             Self::Channel(id) => format!("{key_prefix}events:channel:{id}"),
+            Self::Server(id) => format!("{key_prefix}events:server:{id}"),
             Self::User(id) => format!("{key_prefix}events:user:{id}"),
         }
     }
@@ -36,6 +39,7 @@ impl Topic {
             .split_once(':')?;
         match kind {
             "channel" => Some(Self::Channel(id.parse().ok()?)),
+            "server" => Some(Self::Server(id.parse().ok()?)),
             "user" => Some(Self::User(id.parse().ok()?)),
             _ => None,
         }

@@ -1,6 +1,7 @@
 //! REST service.
 
 mod auth;
+mod channels;
 mod json;
 mod messages;
 mod page;
@@ -50,6 +51,7 @@ struct AppState {
     background: TaskTracker,
     max_servers_per_user: u32,
     max_members_per_server: u32,
+    max_channels_per_server: u32,
 }
 
 impl AppState {
@@ -68,6 +70,7 @@ impl AppState {
             background,
             max_servers_per_user: settings.max_servers_per_user,
             max_members_per_server: settings.max_members_per_server,
+            max_channels_per_server: settings.max_channels_per_server,
         })
     }
 }
@@ -98,6 +101,14 @@ fn router(state: AppState) -> Router {
         .route("/v1/auth/logout", post(auth::logout))
         .route("/v1/users/@me", get(users::me))
         .route("/v1/servers", get(servers::list).post(servers::create))
+        .route(
+            "/v1/servers/{id}/channels",
+            get(channels::list).post(channels::create),
+        )
+        .route(
+            "/v1/channels/{id}",
+            patch(channels::update).delete(channels::delete),
+        )
         .route(
             "/v1/channels/{id}/messages",
             get(messages::history).post(messages::send),
@@ -245,6 +256,39 @@ mod tests {
                 headers[header::ACCESS_CONTROL_ALLOW_HEADERS],
                 "authorization,content-type"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_client_origins_may_change_and_delete() {
+        for method in ["PATCH", "DELETE"] {
+            for (origin, allowed) in [
+                ("http://tauri.localhost", true),
+                ("tauri://localhost", true),
+                ("http://localhost:1420", true),
+                ("https://example.com", false),
+            ] {
+                let path = format!("/v1/channels/{}", uuid::Uuid::nil());
+                let request = Request::options(path)
+                    .header(header::ORIGIN, origin)
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, method)
+                    .body(Body::empty())
+                    .unwrap();
+                let response = router().oneshot(request).await.unwrap();
+                let headers = response.headers();
+                let allowed_origin = headers
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .map(|value| value.to_str().unwrap());
+                assert_eq!(
+                    allowed_origin,
+                    allowed.then_some(origin),
+                    "{method} {origin}"
+                );
+                let methods = headers[header::ACCESS_CONTROL_ALLOW_METHODS]
+                    .to_str()
+                    .unwrap();
+                assert!(methods.split(',').any(|m| m == method), "{methods}");
+            }
         }
     }
 }

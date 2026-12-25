@@ -4,10 +4,13 @@ use murmur_protocol::{Channel, ChannelType, CreateServerRequest, Server, ServerW
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::page::Page;
+use crate::{
+    channels::{self, parse_type},
+    page::Page,
+};
 
 /// The Postgres error code when `NOWAIT` finds a row already locked.
-const LOCK_NOT_AVAILABLE: &str = "55P03";
+pub(crate) const LOCK_NOT_AVAILABLE: &str = "55P03";
 
 /// The details of a new server, already checked against every input rule.
 pub struct NewServer {
@@ -190,7 +193,7 @@ pub async fn list_with_channels_for_member(
     let rows = sqlx::query!(
         r#"SELECT servers.id, servers.owner_id, servers.name,
                   channels.id AS "channel_id?", channels.type AS "channel_type?",
-                  channels.name AS "channel_name?"
+                  channels.name AS "channel_name?", channels.topic AS "channel_topic?"
            FROM members
            JOIN servers ON servers.id = members.server_id
            LEFT JOIN channels ON channels.server_id = servers.id
@@ -214,36 +217,27 @@ pub async fn list_with_channels_for_member(
             });
         }
         // A server without channels has one row, with none of these.
-        if let (Some(id), Some(kind), Some(name), Some(server)) = (
+        if let (Some(id), Some(kind), Some(name), Some(topic), Some(server)) = (
             row.channel_id,
             row.channel_type,
             row.channel_name,
+            row.channel_topic,
             servers.last_mut(),
         ) {
-            let kind = parse_channel_type(&kind)?;
+            let kind = parse_type(&kind)?;
             server.channels.push(Channel {
                 id,
                 kind,
                 name,
-                // Topics are not saved yet.
-                topic: String::new(),
+                topic,
             });
         }
     }
     Ok(servers)
 }
 
-fn parse_channel_type(kind: &str) -> sqlx::Result<ChannelType> {
-    match kind {
-        "text" => Ok(ChannelType::Text),
-        other => Err(sqlx::Error::Decode(
-            format!("unknown channel type {other:?}").into(),
-        )),
-    }
-}
-
 /// Reads one server with all its channels, oldest first, or `None` if it does not exist.
-pub(crate) async fn find_with_channels(
+pub async fn find_with_channels(
     connection: &mut PgConnection,
     server_id: Uuid,
 ) -> sqlx::Result<Option<ServerWithChannels>> {
@@ -257,21 +251,6 @@ pub(crate) async fn find_with_channels(
     else {
         return Ok(None);
     };
-    let rows = sqlx::query!(
-        "SELECT id, type AS kind, name FROM channels WHERE server_id = $1 ORDER BY id",
-        server_id,
-    )
-    .fetch_all(connection)
-    .await?;
-    let mut channels = Vec::with_capacity(rows.len());
-    for row in rows {
-        channels.push(Channel {
-            id: row.id,
-            kind: parse_channel_type(&row.kind)?,
-            name: row.name,
-            // Topics are not saved yet.
-            topic: String::new(),
-        });
-    }
+    let channels = channels::list(connection, server_id).await?;
     Ok(Some(ServerWithChannels { server, channels }))
 }

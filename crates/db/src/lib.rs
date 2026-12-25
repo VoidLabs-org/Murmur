@@ -9,6 +9,7 @@ use sqlx::{
 };
 use tokio::time::timeout;
 
+pub mod channels;
 pub mod invites;
 pub mod messages;
 pub mod page;
