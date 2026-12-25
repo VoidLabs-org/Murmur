@@ -176,6 +176,11 @@ fn channel_error(error: ChannelError, max_channels: u32) -> ApiError {
             ErrorCode::ChannelLimitReached,
             &format!("A server can have at most {max_channels} channels."),
         ),
+        ChannelError::Busy => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimited,
+            "Another request is changing this server. Try again.",
+        ),
         ChannelError::Other(error) => error.into(),
     }
 }

@@ -97,6 +97,11 @@ impl Listener {
         Ok(())
     }
 
+    /// The topics it follows.
+    pub fn topics(&self) -> &HashSet<Topic> {
+        &self.topics
+    }
+
     /// Waits for the next event. `None` means that the connection to Redis was lost, so events may
     /// be missing. Dropping the future loses nothing.
     pub async fn next(&mut self) -> Option<GatewayOp> {

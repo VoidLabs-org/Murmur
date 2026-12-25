@@ -351,32 +351,6 @@ async fn a_server_has_at_most_100_channels_unless_set_otherwise(db: PgPool) {
     create_channel_ok(&murmur, &ada, server_id, "one-more").await;
 }
 
-/// Waits until this many queries of this test's database wait for a lock. The API's requests may
-/// hold every connection of the pool, so this uses one of its own.
-async fn wait_for_waiting_queries(db: &PgPool, count: i64) {
-    let mut connection = PgConnection::connect_with(&db.connect_options())
-        .await
-        .expect("Postgres should accept another connection");
-    let waiting = async {
-        loop {
-            let now: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity
-                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            )
-            .fetch_one(&mut connection)
-            .await
-            .expect("Postgres should answer");
-            if now >= count {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    timeout(Duration::from_secs(5), waiting)
-        .await
-        .expect("the requests should reach the database");
-}
-
 /// Creates a channel from a spawned task, which cannot borrow the test's values.
 fn spawn_create(
     requests: &mut JoinSet<Response>,
@@ -406,7 +380,6 @@ async fn outcomes(mut requests: JoinSet<Response>) -> (usize, Vec<ErrorCode>) {
         if response.status() == StatusCode::CREATED {
             created += 1;
         } else {
-            assert_eq!(response.status(), StatusCode::CONFLICT);
             let error: ErrorResponse = response.json().await.expect("the shared error shape");
             refused.push(error.code);
         }
@@ -417,7 +390,7 @@ async fn outcomes(mut requests: JoinSet<Response>) -> (usize, Vec<ErrorCode>) {
 #[sqlx::test(migrations = false)]
 async fn simultaneous_requests_cannot_pass_the_channel_limit(db: PgPool) {
     let mut setup = Setup::new(db.clone());
-    setup.api.max_channels_per_server = 3;
+    setup.api.max_channels_per_server = 2;
     let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
     let server_id = create_server_ok(&murmur, &ada.access_token, "Engines")
@@ -425,8 +398,8 @@ async fn simultaneous_requests_cannot_pass_the_channel_limit(db: PgPool) {
         .server
         .id;
 
-    // Blocks writes but not reads, so every request has counted the channels before any saves one,
-    // unless they take turns. Outside the pool, which the requests need.
+    // Blocks writes but not reads, so the first request to lock the server cannot finish. Outside
+    // the pool, which the requests need.
     let mut blocker = PgConnection::connect_with(&db.connect_options())
         .await
         .unwrap();
@@ -436,7 +409,7 @@ async fn simultaneous_requests_cannot_pass_the_channel_limit(db: PgPool) {
         .await
         .unwrap();
     let mut requests = JoinSet::new();
-    for n in 0..4 {
+    for n in 0..3 {
         spawn_create(
             &mut requests,
             &murmur,
@@ -445,13 +418,28 @@ async fn simultaneous_requests_cannot_pass_the_channel_limit(db: PgPool) {
             &format!("channel-{n}"),
         );
     }
-    wait_for_waiting_queries(&db, 4).await;
+
+    // The others are refused at once. Waiting would hold a database connection each.
+    for _ in 0..2 {
+        let refused = timeout(Duration::from_secs(10), requests.join_next())
+            .await
+            .expect("a request should not wait for another one");
+        let response = refused.unwrap().unwrap();
+        assert_error(
+            response,
+            StatusCode::TOO_MANY_REQUESTS,
+            ErrorCode::RateLimited,
+        )
+        .await;
+    }
     transaction.rollback().await.unwrap();
-    let (created, refused) = outcomes(requests).await;
-    // `general` is the first of three.
-    assert_eq!(created, 2);
-    assert_eq!(refused, [ErrorCode::ChannelLimitReached; 2]);
-    assert_eq!(list(&murmur, &ada, server_id).await.len(), 3);
+    let first = requests.join_next().await.unwrap().unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    // `general` is the first of two.
+    let retry = create_channel(&murmur, &ada, server_id, "channel-9").await;
+    assert_error(retry, StatusCode::CONFLICT, ErrorCode::ChannelLimitReached).await;
+    assert_eq!(list(&murmur, &ada, server_id).await.len(), 2);
 }
 
 #[sqlx::test(migrations = false)]
@@ -467,7 +455,13 @@ async fn simultaneous_requests_cannot_save_one_name_twice(db: PgPool) {
     }
     let (created, refused) = outcomes(requests).await;
     assert_eq!(created, 1);
-    assert_eq!(refused, [ErrorCode::ChannelNameTaken; 4]);
+    // A request that finds the server locked is refused before it reads the names.
+    for code in refused {
+        assert!(
+            matches!(code, ErrorCode::ChannelNameTaken | ErrorCode::RateLimited),
+            "{code:?}"
+        );
+    }
 
     // Renames do not take the server's lock, so only the constraint keeps them apart.
     let mut channels = Vec::new();

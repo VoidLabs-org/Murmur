@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// The Postgres error code when `NOWAIT` finds a row already locked.
-const LOCK_NOT_AVAILABLE: &str = "55P03";
+pub(crate) const LOCK_NOT_AVAILABLE: &str = "55P03";
 
 /// The details of a new server, already checked against every input rule.
 pub struct NewServer {

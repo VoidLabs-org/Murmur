@@ -235,17 +235,35 @@ async fn pass_on_events_until_heartbeat(
             event = events.next() => {
                 let mut event =
                     event.ok_or_else(|| End::Failed(anyhow!("live events were lost")))?;
-                if matches!(
-                    event,
-                    GatewayOp::ServerCreate(_)
-                        | GatewayOp::ChannelCreate { .. }
-                        | GatewayOp::ChannelDelete { .. }
-                ) {
-                    // The user's servers or channels changed, so follow what they can read now
-                    // before the client hears of it. The database decides, not the event.
-                    // Messages sent between the commit and now are only in the history.
-                    let topics = readable_topics(db, user_id).await?;
-                    events.follow(topics).await.map_err(End::Failed)?;
+                // Follow what the user can read now, before the client hears of the change.
+                // Messages sent between the commit and now are only in the history.
+                match &event {
+                    // The user created or joined a server. The database decides which channels
+                    // to follow, not the event.
+                    GatewayOp::ServerCreate(_) => {
+                        let topics = readable_topics(db, user_id).await?;
+                        events.follow(topics).await.map_err(End::Failed)?;
+                    }
+                    // Only this channel changes, so only it is checked. Every member of a big
+                    // server hears of it at once, and reading all their channels again would
+                    // flood the database.
+                    GatewayOp::ChannelCreate { channel, .. } => {
+                        let readable = ChannelPermissions::find(db, channel.id, user_id)
+                            .await?
+                            .is_some_and(ChannelPermissions::can_read_messages);
+                        if readable {
+                            let mut topics = events.topics().clone();
+                            topics.insert(Topic::Channel(channel.id));
+                            events.follow(topics).await.map_err(End::Failed)?;
+                        }
+                    }
+                    GatewayOp::ChannelDelete { channel_id, .. } => {
+                        let mut topics = events.topics().clone();
+                        if topics.remove(&Topic::Channel(*channel_id)) {
+                            events.follow(topics).await.map_err(End::Failed)?;
+                        }
+                    }
+                    _ => {}
                 }
                 if let GatewayOp::ServerCreate(server) = &event {
                     // Its channels may have changed after the event was published and before this

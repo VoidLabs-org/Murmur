@@ -7,6 +7,8 @@ use sqlx::{PgExecutor, PgPool};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
 
+use crate::servers::LOCK_NOT_AVAILABLE;
+
 /// The longest name, in code points.
 const MAX_NAME_CHARS: usize = 50;
 /// The longest topic, in code points.
@@ -101,17 +103,21 @@ pub enum ChannelError {
     NameTaken,
     /// The server has as many channels as allowed.
     LimitReached,
+    /// Another request is changing the server. Trying again can work.
+    Busy,
     /// The database failed.
     Other(sqlx::Error),
 }
 
 impl From<sqlx::Error> for ChannelError {
     fn from(error: sqlx::Error) -> Self {
-        let unique_name = error
-            .as_database_error()
-            .is_some_and(|error| error.constraint() == Some(UNIQUE_NAME));
-        if unique_name {
+        let Some(database_error) = error.as_database_error() else {
+            return Self::Other(error);
+        };
+        if database_error.constraint() == Some(UNIQUE_NAME) {
             Self::NameTaken
+        } else if database_error.code().as_deref() == Some(LOCK_NOT_AVAILABLE) {
+            Self::Busy
         } else {
             Self::Other(error)
         }
@@ -146,10 +152,11 @@ pub async fn create(
     max_channels: u32,
 ) -> Result<Channel, ChannelError> {
     let mut transaction = db.begin().await?;
-    // Serialises everyone creating channels in this server, so that the count stays right. Only
-    // the owner can, so waiting cannot hold many connections.
+    // Serialises everyone creating channels in this server, so that the count stays right. Never
+    // waits for the lock: waiting requests hold a connection each, so one client sending many at
+    // once could use up the pool for everyone.
     sqlx::query_scalar!(
-        "SELECT id FROM servers WHERE id = $1 FOR NO KEY UPDATE",
+        "SELECT id FROM servers WHERE id = $1 FOR NO KEY UPDATE NOWAIT",
         server_id,
     )
     .fetch_optional(&mut *transaction)
