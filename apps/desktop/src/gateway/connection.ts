@@ -1,4 +1,4 @@
-import type { ClientOp, GatewayFrame } from "@murmur/protocol";
+import type { ActivePresence, ClientOp, GatewayFrame } from "@murmur/protocol";
 import { CloseCode } from "@murmur/protocol";
 
 import { currentAccessToken, renewAccessToken } from "../http";
@@ -18,13 +18,23 @@ interface Listeners {
   onStatus: (status: GatewayStatus) => void;
 }
 
+export interface GatewayConnection {
+  /** Closes the connection for good. */
+  close: () => void;
+  /** Tells the gateway whether the person is active, now and each time it connects again. */
+  setPresence: (presence: ActivePresence) => void;
+}
+
 /**
  * Opens the one WebSocket that serves every server, identifies with the access token and sends
- * heartbeats. When it drops, it connects again, waiting longer after each failure. Returns a
- * function that closes it for good.
+ * heartbeats. When it drops, it connects again, waiting longer after each failure.
  */
-export function connectGateway({ onEvent, onStatus }: Listeners): () => void {
+export function connectGateway({ onEvent, onStatus }: Listeners): GatewayConnection {
   let socket: WebSocket | null = null;
+  // Set once READY arrives, until the connection drops: only then does the gateway take presence.
+  let sendWhileReady: ((op: ClientOp) => void) | null = null;
+  // A new gateway session starts online, so only idle needs saying after READY.
+  let presence: ActivePresence = "online";
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
@@ -62,6 +72,8 @@ export function connectGateway({ onEvent, onStatus }: Listeners): () => void {
           return;
         case "READY":
           failures = 0;
+          sendWhileReady = send;
+          if (presence === "idle") send({ op: "PRESENCE_UPDATE", d: { presence } });
           onEvent(frame);
           onStatus("ready");
           return;
@@ -74,6 +86,7 @@ export function connectGateway({ onEvent, onStatus }: Listeners): () => void {
       clearInterval(heartbeat);
       if (closed || socket !== ws) return;
       socket = null;
+      sendWhileReady = null;
       onStatus("connecting");
       if (event.code === BAD_TOKEN) {
         // The access token expired: get a new one and identify again, at once the first time.
@@ -110,11 +123,19 @@ export function connectGateway({ onEvent, onStatus }: Listeners): () => void {
   }
 
   open();
-  return () => {
-    closed = true;
-    clearTimeout(retry);
-    clearInterval(heartbeat);
-    socket?.close();
-    socket = null;
+  return {
+    close: () => {
+      closed = true;
+      sendWhileReady = null;
+      clearTimeout(retry);
+      clearInterval(heartbeat);
+      socket?.close();
+      socket = null;
+    },
+    setPresence: (next) => {
+      if (next === presence) return;
+      presence = next;
+      sendWhileReady?.({ op: "PRESENCE_UPDATE", d: { presence } });
+    },
   };
 }

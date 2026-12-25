@@ -5,7 +5,10 @@ import type { ServerWithChannels } from "@murmur/protocol";
 import { useSession } from "../auth/session";
 import { Button } from "../components/buttons";
 import { IconButton } from "../components/IconButton";
+import { useActivity } from "../gateway/useActivity";
 import { useGateway } from "../gateway/useGateway";
+import { MemberList } from "../members/MemberList";
+import { useMembers } from "../members/useMembers";
 import type { AddServerChoice } from "../servers/AddServerDialog";
 import { AddServerDialog } from "../servers/AddServerDialog";
 import { InviteDialog } from "../servers/InviteDialog";
@@ -18,7 +21,7 @@ import { UserBar } from "./UserBar";
 
 /** The signed-in app: server rail, channel sidebar and the open channel, as in `s04-main`. */
 export function MainLayout() {
-  const { servers, status, addServer } = useGateway();
+  const { servers, presence, addServer, subscribe } = useGateway(useActivity());
   const { user } = useSession();
   // Which choice "Add a server" opens with, or null while it is closed.
   const [adding, setAdding] = useState<AddServerChoice | null>(null);
@@ -43,6 +46,10 @@ export function MainLayout() {
   const channel = server?.channels.find((c) => c.id === chosenChannel) ?? server?.channels[0];
   // Only the owner can create invites, so only they see the controls.
   const isOwner = server !== null && server.owner_id === user?.id;
+  // The member list sits beside an open channel, and loads only while it shows.
+  const [membersShown, setMembersShown] = useState(true);
+  const showMembers = membersShown && server !== null && channel !== undefined;
+  const members = useMembers(subscribe, showMembers ? server.id : null);
 
   function openAdded(added: ServerWithChannels) {
     addServer(added);
@@ -86,7 +93,7 @@ export function MainLayout() {
           }
           footer={
             <UserBar
-              status={status}
+              presence={presence}
               onOpenSettings={() => {
                 settingsOpener.current =
                   document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -124,9 +131,25 @@ export function MainLayout() {
               body={`${server.name} has no channels. When one is added, it will show up here.`}
             />
           ) : (
-            <ChannelHeader channel={channel} />
+            <ChannelHeader
+              channel={channel}
+              membersShown={membersShown}
+              onToggleMembers={() => {
+                setMembersShown((shown) => !shown);
+              }}
+            />
           )}
         </main>
+        {showMembers && (
+          <MemberList
+            // Each server's list starts at its top.
+            key={server.id}
+            list={members.list}
+            ownId={user?.id}
+            ownPresence={presence}
+            onRetry={members.retry}
+          />
+        )}
         {isOwner && invitingTo === server.id && (
           <InviteDialog
             server={server}

@@ -112,14 +112,7 @@ test("a person without servers is told so", async () => {
 
 test("the layout leaves out controls that do not work yet", async () => {
   await logInWith([fernwood]);
-  for (const name of [
-    "Direct messages",
-    "Search",
-    "Pinned messages",
-    "Hide member list",
-    /server menu/,
-    /Catch up/,
-  ]) {
+  for (const name of ["Direct messages", "Search", "Pinned messages", /server menu/, /Catch up/]) {
     expect(screen.queryByRole("button", { name })).toBeNull();
   }
   expect(screen.queryByRole("textbox")).toBeNull();
@@ -266,7 +259,7 @@ test("after connecting again, READY replaces the servers and the waits start ove
   expect(lastSocket().ops()).toEqual(["IDENTIFY"]);
   ready([tidal]);
   expect(rail().queryByRole("button", { name: "Fernwood Studio" })).toBeNull();
-  expect(screen.getByText("Connected")).toBeTruthy();
+  expect(screen.getByText("Online")).toBeTruthy();
 
   const count = sockets.length;
   act(() => {
@@ -297,7 +290,10 @@ test("logging out closes the WebSocket and connects no more", async () => {
   const socket = lastSocket();
   await logOut();
   await screen.findByRole("heading", { name: "Welcome back" });
-  expect(socket.readyState).toBe(3);
+  // React closes it as the layout unmounts, which can come just after the login screen shows.
+  await waitFor(() => {
+    expect(socket.readyState).toBe(3);
+  });
   await new Promise((resolve) => setTimeout(resolve, 1200));
   expect(sockets).toHaveLength(1);
 });
