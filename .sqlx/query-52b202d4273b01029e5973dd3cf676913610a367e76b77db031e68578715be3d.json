@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT servers.id, servers.owner_id, servers.name,\n                  channels.id AS \"channel_id?\", channels.type AS \"channel_type?\",\n                  channels.name AS \"channel_name?\"\n           FROM members\n           JOIN servers ON servers.id = members.server_id\n           LEFT JOIN channels ON channels.server_id = servers.id\n           WHERE members.user_id = $1\n           ORDER BY members.server_id, channels.id",
+  "query": "SELECT servers.id, servers.owner_id, servers.name,\n                  channels.id AS \"channel_id?\", channels.type AS \"channel_type?\",\n                  channels.name AS \"channel_name?\", channels.topic AS \"channel_topic?\"\n           FROM members\n           JOIN servers ON servers.id = members.server_id\n           LEFT JOIN channels ON channels.server_id = servers.id\n           WHERE members.user_id = $1\n           ORDER BY members.server_id, channels.id",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "name"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "channel_topic?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channels",
+            "name": "topic"
+          }
+        }
       }
     ],
     "parameters": {
@@ -81,8 +92,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "d7519b9e63d6ce2617285a296a8a141dc40977f0a336f33201a2314fa08a70f6"
+  "hash": "52b202d4273b01029e5973dd3cf676913610a367e76b77db031e68578715be3d"
 }

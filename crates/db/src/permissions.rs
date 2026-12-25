@@ -26,6 +26,13 @@ impl ServerRole {
         Ok(owner_id.map(|owner_id| Self::of(user_id, owner_id)))
     }
 
+    /// Lists every server whose changes the user hears of: those they are a member of.
+    pub async fn servers_of(db: &PgPool, user_id: Uuid) -> sqlx::Result<Vec<Uuid>> {
+        sqlx::query_scalar!("SELECT server_id FROM members WHERE user_id = $1", user_id)
+            .fetch_all(db)
+            .await
+    }
+
     fn of(user_id: Uuid, owner_id: Uuid) -> Self {
         if owner_id == user_id {
             Self::Owner
@@ -35,6 +42,11 @@ impl ServerRole {
     }
 
     pub fn can_create_invites(self) -> bool {
+        self == Self::Owner
+    }
+
+    /// Every member can list the channels, but only the owner can create, change or delete them.
+    pub fn can_manage_channels(self) -> bool {
         self == Self::Owner
     }
 }
