@@ -104,12 +104,12 @@ impl Listener {
 
     /// Waits for the next event. `None` means that the connection to Redis was lost, so events may
     /// be missing. Dropping the future loses nothing.
-    pub async fn next(&mut self) -> Option<Arc<GatewayOp>> {
+    pub async fn next(&mut self) -> Option<Event> {
         loop {
             let event = self.events.recv().await?;
             // Events of a topic that is no longer followed can still be waiting.
             if self.topics.contains(&event.topic) {
-                return Some(event.op);
+                return Some(event);
             }
         }
     }
@@ -121,11 +121,12 @@ impl Drop for Listener {
     }
 }
 
+/// An event and what it is about.
 #[derive(Clone)]
-struct Event {
-    topic: Topic,
+pub struct Event {
+    pub topic: Topic,
     /// Every listener shares one copy.
-    op: Arc<GatewayOp>,
+    pub op: Arc<GatewayOp>,
 }
 
 enum Command {

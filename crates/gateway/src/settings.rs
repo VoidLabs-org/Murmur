@@ -25,6 +25,9 @@ pub struct Settings {
     pub resume_window: Duration,
     /// How many events a client may miss and still resume. At least 1.
     pub resume_events: usize,
+    /// How many gateway sessions without a connection are kept for one user. Beyond it, the one that
+    /// dropped first is forgotten, so that connecting over and over cannot fill the memory.
+    pub kept_sessions_per_user: usize,
 }
 
 impl Settings {
@@ -40,6 +43,7 @@ impl Settings {
             ready_timeout: Duration::from_secs(5),
             resume_window: Duration::from_secs(2 * 60),
             resume_events: 1000,
+            kept_sessions_per_user: 10,
         }
     }
 }

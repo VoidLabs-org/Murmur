@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, convert::Infallible, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, convert::Infallible, future::ready, sync::Arc, time::Duration};
 
 use anyhow::anyhow;
 use axum::{
@@ -247,7 +247,9 @@ async fn resume(
         // Its client can only start again, so forget it.
         return Ok(None);
     }
-    gateway_session.events.confirm(last_seq);
+    let events = &mut gateway_session.events;
+    events.confirm(last_seq);
+    events.check_access(&state.db).await.map_err(End::Failed)?;
     Ok(Some(gateway_session))
 }
 
@@ -310,13 +312,17 @@ async fn pass_on_events_until_heartbeat(
 ) -> Result<(), End> {
     loop {
         // After a resume these are the missed events. New ones are recorded only once they are sent.
-        while let Some((seq, op)) = events.after(*last_seq) {
-            send(socket, Some(seq), &op).await?;
-            *last_seq = seq;
-        }
-        // Neither loses anything when the other one is first.
+        let unsent = events.after(*last_seq);
+        // Dropping any of these futures loses nothing.
         let received = tokio::select! {
+            // The client's frames go first, so that a long replay does not hold up its heartbeats.
+            biased;
             op = receive(socket) => op?,
+            Some((seq, op)) = ready(unsent) => {
+                send(socket, Some(seq), &op).await?;
+                *last_seq = seq;
+                continue;
+            }
             waited = events.wait() => {
                 waited.map_err(End::Failed)?;
                 events.record(db).await.map_err(End::Failed)?;
@@ -324,8 +330,11 @@ async fn pass_on_events_until_heartbeat(
             }
         };
         match received {
-            ClientOp::Heartbeat { last_seq } => {
-                events.confirm(last_seq);
+            ClientOp::Heartbeat {
+                last_seq: confirmed,
+            } => {
+                // Never more than was sent, or the rest of a replay would be lost.
+                events.confirm(confirmed.min(*last_seq));
                 return send(socket, None, &GatewayOp::HeartbeatAck {}).await;
             }
             // Nobody is told about these yet. They do not count as a heartbeat.

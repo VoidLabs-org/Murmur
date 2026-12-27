@@ -228,8 +228,9 @@ Logging out closes only the connections of that session. An access token that ex
 
 **Reliability rules**
 
-- The gateway keeps each gateway session in its memory for 2 minutes after the connection drops, with up to 1,000 events ([ADR 0005](adr/0005-missed-events-in-gateway-memory.md)). A `RESUME` inside both limits replays the missed events in order; otherwise the client gets `INVALID_SESSION`. Events that the client confirmed in a heartbeat are dropped early.
+- The gateway keeps each gateway session in its memory for 2 minutes after the connection drops, with up to 1,000 events ([ADR 0005](adr/0005-missed-events-in-gateway-memory.md)). A `RESUME` inside both limits replays the missed events in order; otherwise the client gets `INVALID_SESSION`. Events that the client confirmed in a heartbeat are dropped early. At most 10 dropped gateway sessions are kept per user; beyond that, the one that dropped first is forgotten.
 - Only the session that started a gateway session can resume it. If the gateway no longer has the gateway session, or the token belongs to another session, the client gets `INVALID_SESSION`. Otherwise a token that is invalid, or whose session has ended, closes the connection with `BadToken`.
+- Access is checked again before a replay. Events of a channel the user can no longer read are left out, so `seq` can skip numbers.
 - If the old connection still looks open, the new one takes over and the old one closes with the standard code 1000.
 - After `INVALID_SESSION` the client drops its cached messages, identifies again and loads the newest 50 of the open channel. Other channels reload when opened. Fetching only newer messages would miss edits and deletes.
 - A gateway that loses its Redis connection may have missed events, so it ends all its gateway sessions.

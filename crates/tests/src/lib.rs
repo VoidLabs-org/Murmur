@@ -32,12 +32,14 @@ use murmur_protocol::{
 };
 use reqwest::{Response, StatusCode};
 use tokio::{
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpSocket, TcpStream},
     sync::oneshot,
     task::JoinHandle,
     time::timeout,
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, client_async, connect_async, tungstenite::Message,
+};
 use uuid::Uuid;
 
 /// What the services will start with. Change the settings before calling [`Setup::start`].
@@ -178,6 +180,25 @@ impl GatewayClient {
     /// Connects to the gateway at this address, as `127.0.0.1:port`.
     pub async fn connect_to(gateway: &str) -> Self {
         let (socket, _) = connect_async(format!("ws://{gateway}/gateway?v=1"))
+            .await
+            .expect("the gateway should accept the connection");
+        Self { socket }
+    }
+
+    /// Connects over a socket that takes in little at a time, so that the gateway notices when this
+    /// client reads slowly.
+    pub async fn connect_with_small_buffer(gateway: &str) -> Self {
+        let socket = TcpSocket::new_v4().expect("a socket should exist");
+        socket
+            .set_recv_buffer_size(16 * 1024)
+            .expect("the buffer size can be set");
+        let addr = gateway.parse().expect("the gateway's address is valid");
+        let stream = socket
+            .connect(addr)
+            .await
+            .expect("the gateway should accept the connection");
+        let url = format!("ws://{gateway}/gateway?v=1");
+        let (socket, _) = client_async(url, MaybeTlsStream::Plain(stream))
             .await
             .expect("the gateway should accept the connection");
         Self { socket }

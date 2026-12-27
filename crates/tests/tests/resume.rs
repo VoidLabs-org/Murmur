@@ -1,6 +1,6 @@
 //! A client whose connection drops gets everything it missed, or is told to start again.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use murmur_protocol::{AuthResponse, ClientOp, CloseCode, GatewayFrame, GatewayOp, Message};
 use murmur_tests::{
@@ -388,4 +388,117 @@ async fn a_client_cannot_resume_once_the_gateway_lost_redis(db: PgPool) {
         let mut client = resume(&murmur, &ada, id, 1).await;
         assert_must_start_again(&mut client, &ada).await;
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_latest_dropped_gateway_sessions_of_a_user_are_kept(db: PgPool) {
+    let mut setup = Setup::new(db);
+    setup.gateway.kept_sessions_per_user = 2;
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let grace = register_ok(&murmur, &grace()).await;
+    let (mut open, _) = start(&murmur, &ada).await;
+    let (other_user, other_id) = start(&murmur, &grace).await;
+    drop(other_user);
+
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        let (client, id) = start(&murmur, &ada).await;
+        drop(client);
+        ids.push(id);
+        // Lets the gateway notice the drops in this order.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    let mut first = resume(&murmur, &ada, ids[0], 1).await;
+    assert_must_start_again(&mut first, &ada).await;
+    for id in &ids[1..] {
+        let mut client = resume(&murmur, &ada, *id, 1).await;
+        acknowledge(&mut client, 1).await;
+    }
+    // Neither open connections nor other users are affected.
+    acknowledge(&mut open, 1).await;
+    let mut other_user = resume(&murmur, &grace, other_id, 1).await;
+    acknowledge(&mut other_user, 1).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_slow_replay_does_not_hold_up_heartbeats(db: PgPool) {
+    const MESSAGES: u64 = 250;
+    let mut setup = Setup::new(db);
+    setup.gateway.heartbeat_timeout = Duration::from_secs(1);
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let (client, id) = start(&murmur, &ada).await;
+    drop(client);
+    // Several MB, more than the sockets hold.
+    let long = "🦀".repeat(4000);
+    for _ in 0..MESSAGES {
+        send_ok(&murmur, &ada, server.channels[0].id, &long).await;
+    }
+
+    let mut client = GatewayClient::connect_with_small_buffer(&murmur.gateway).await;
+    client.receive().await;
+    let request = ClientOp::Resume {
+        token: ada.access_token.clone(),
+        gateway_session_id: id,
+        last_seq: 1,
+    };
+    client.send(request).await;
+    let started = Instant::now();
+    let mut last_heartbeat = started;
+    let mut last_seq = 1;
+    let mut acknowledged = 0;
+    while last_seq <= MESSAGES {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        if last_heartbeat.elapsed() >= Duration::from_millis(300) {
+            // Confirming more than was sent must not skip anything.
+            client
+                .send(ClientOp::Heartbeat { last_seq: u64::MAX })
+                .await;
+            last_heartbeat = Instant::now();
+        }
+        let frame = client.receive().await;
+        match frame.seq {
+            Some(seq) => {
+                assert_eq!(seq, last_seq + 1);
+                last_seq = seq;
+            }
+            None => {
+                assert_eq!(frame.op, GatewayOp::HeartbeatAck {});
+                acknowledged += 1;
+            }
+        }
+    }
+
+    assert!(started.elapsed() > Duration::from_secs(2), "too fast");
+    assert!(acknowledged > 0, "no heartbeat was answered in time");
+}
+
+#[sqlx::test(migrations = false)]
+async fn missed_events_of_a_channel_the_user_can_no_longer_read_are_left_out(db: PgPool) {
+    let murmur = Setup::new(db.clone()).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let grace = register_ok(&murmur, &grace()).await;
+    let shared = shared_server(&murmur, &ada, &grace).await;
+    let own = create_server_ok(&murmur, &grace.access_token, "Compilers").await;
+    let (client, id) = start(&murmur, &grace).await;
+    drop(client);
+    send_ok(&murmur, &ada, shared.channels[0].id, "Members only").await;
+    let visible = send_ok(&murmur, &grace, own.channels[0].id, "Mine").await;
+    // No route removes a member yet.
+    sqlx::query("DELETE FROM members WHERE server_id = $1 AND user_id = $2")
+        .bind(shared.server.id)
+        .bind(grace.user.id)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    let mut client = resume(&murmur, &grace, id, 1).await;
+
+    assert_eq!(client.receive().await, message_create(3, &visible));
+    send_ok(&murmur, &ada, shared.channels[0].id, "Still members only").await;
+    let next = send_ok(&murmur, &grace, own.channels[0].id, "Also mine").await;
+    assert_eq!(client.receive().await, message_create(4, &next));
 }

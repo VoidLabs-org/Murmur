@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::Context;
-use murmur_common::events::{Listener, Topic};
+use murmur_common::events::{Event, Listener, Topic};
 use murmur_db::{
     PgPool,
     permissions::{ChannelPermissions, ServerRole},
@@ -34,7 +34,25 @@ type Handover = oneshot::Sender<GatewaySession>;
 /// How to reach the holder of every gateway session on this gateway.
 #[derive(Default)]
 pub struct GatewaySessions {
-    holders: Mutex<HashMap<Uuid, Holder>>,
+    lists: Mutex<Lists>,
+}
+
+#[derive(Default)]
+struct Lists {
+    holders: HashMap<Uuid, Holder>,
+    /// The gateway sessions of each user that have no connection, the first to drop first.
+    kept: HashMap<Uuid, VecDeque<Uuid>>,
+}
+
+impl Lists {
+    fn stop_keeping(&mut self, user_id: Uuid, id: Uuid) {
+        if let Some(kept) = self.kept.get_mut(&user_id) {
+            kept.retain(|other| *other != id);
+            if kept.is_empty() {
+                self.kept.remove(&user_id);
+            }
+        }
+    }
 }
 
 struct Holder {
@@ -56,12 +74,14 @@ impl GatewaySessions {
             session_id,
             handovers: sender,
         };
-        self.holders().insert(id, holder);
+        self.lists().holders.insert(id, holder);
+        let user_id = events.user_id;
         GatewaySession {
             events,
             handovers,
-            _registration: Registration {
+            registration: Registration {
                 id,
+                user_id,
                 sessions: self.clone(),
             },
         }
@@ -69,21 +89,26 @@ impl GatewaySessions {
 
     /// Returns the session that started this gateway session.
     pub fn started_by(&self, id: Uuid) -> Option<Uuid> {
-        self.holders().get(&id).map(|holder| holder.session_id)
+        self.lists()
+            .holders
+            .get(&id)
+            .map(|holder| holder.session_id)
     }
 
     /// Takes a gateway session from its holder, which closes its connection if it still has one.
     /// Returns `None` if the gateway session is gone.
     pub async fn take(&self, id: Uuid) -> Option<GatewaySession> {
-        let handovers = self.holders().get(&id)?.handovers.clone();
+        let handovers = self.lists().holders.get(&id)?.handovers.clone();
         let (handover, session) = oneshot::channel();
         handovers.send(handover).await.ok()?;
-        session.await.ok()
+        let session = session.await.ok()?;
+        self.lists().stop_keeping(session.registration.user_id, id);
+        Some(session)
     }
 
-    fn holders(&self) -> MutexGuard<'_, HashMap<Uuid, Holder>> {
-        // Every change is a single call, so a panic elsewhere cannot leave the map half changed.
-        self.holders.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lists(&self) -> MutexGuard<'_, Lists> {
+        // Nothing that holds the lock can panic halfway through a change.
+        self.lists.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -93,33 +118,59 @@ pub struct GatewaySession {
     /// Requests to hand this over. Its holder must listen to them once the client
     /// knows the ID.
     pub handovers: mpsc::Receiver<Handover>,
-    _registration: Registration,
+    registration: Registration,
 }
 
-/// Removes a gateway session from the list once it is dropped.
+/// Removes a gateway session from the lists once it is dropped.
 struct Registration {
     id: Uuid,
+    user_id: Uuid,
     sessions: Arc<GatewaySessions>,
+}
+
+impl Registration {
+    /// Counts this as kept without a connection. Beyond the limit, the one of this user that dropped
+    /// first is forgotten: nobody can reach its holder any more, which ends it.
+    fn keep(&self, limit: usize) {
+        let mut lists = self.sessions.lists();
+        let kept = lists.kept.entry(self.user_id).or_default();
+        kept.push_back(self.id);
+        if kept.len() > limit
+            && let Some(oldest) = kept.pop_front()
+        {
+            lists.holders.remove(&oldest);
+        }
+    }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        self.sessions.holders().remove(&self.id);
+        let mut lists = self.sessions.lists();
+        lists.holders.remove(&self.id);
+        lists.stop_keeping(self.user_id, self.id);
     }
 }
 
-/// Keeps recording events after the connection dropped, until the client resumes or takes too long.
+/// Keeps recording events after the connection dropped, until the client resumes or takes too long,
+/// or too many others of its user dropped later.
 pub async fn keep(state: Arc<AppState>, mut session: GatewaySession) {
+    session
+        .registration
+        .keep(state.settings.kept_sessions_per_user);
     let expired = sleep(state.settings.resume_window);
     tokio::pin!(expired);
     loop {
         tokio::select! {
             () = &mut expired => return,
-            Some(handover) = session.handovers.recv() => match handover.send(session) {
-                Ok(()) => return,
-                // Whoever asked has given up.
-                Err(kept) => session = kept,
-            },
+            handover = session.handovers.recv() => {
+                // `None` means that it was forgotten.
+                let Some(handover) = handover else { return };
+                match handover.send(session) {
+                    Ok(()) => return,
+                    // Whoever asked has given up.
+                    Err(kept) => session = kept,
+                }
+            }
             recorded = session.events.record_next(&state.db) => if let Err(error) = recorded {
                 // Events may be missing now, so the client has to start again.
                 tracing::error!("cannot keep a gateway session: {error:#}");
@@ -136,12 +187,12 @@ pub struct Events {
     user_id: Uuid,
     listener: Listener,
     /// Taken from the listener, but not recorded yet.
-    pending: Option<Arc<GatewayOp>>,
+    pending: Option<Event>,
     /// The number of the last recorded event.
     last_seq: u64,
     /// The last recorded events, without those the client confirmed. Gateway sessions share one
-    /// copy of each.
-    recent: VecDeque<Arc<GatewayOp>>,
+    /// copy of each. `None` is one that the user may no longer see.
+    recent: VecDeque<Option<Event>>,
     /// How many recent events to keep.
     limit: usize,
 }
@@ -164,11 +215,32 @@ impl Events {
         (self.forgotten()..=self.last_seq).contains(&seq)
     }
 
-    /// Returns the event that follows this one, if it was recorded.
+    /// Returns the next event after this one that the user may see, if it was recorded.
     pub fn after(&self, seq: u64) -> Option<(u64, Arc<GatewayOp>)> {
-        let index = seq.checked_sub(self.forgotten())?;
-        let op = self.recent.get(usize::try_from(index).ok()?)?;
-        Some((seq + 1, op.clone()))
+        let known = usize::try_from(seq.checked_sub(self.forgotten())?).ok()?;
+        (seq + 1..)
+            .zip(self.recent.iter().skip(known))
+            .find_map(|(seq, event)| Some((seq, event.as_ref()?.op.clone())))
+    }
+
+    /// Leaves out every event so far about something the user can no longer read, and stops
+    /// following it. Call it before a replay, because access was checked when events were recorded.
+    pub async fn check_access(&mut self, db: &PgPool) -> anyhow::Result<()> {
+        // Every event here was recorded before this is read, so nothing that the user gained later
+        // is left out.
+        let readable = readable_topics(db, self.user_id).await?;
+        let lost = |event: &mut Event| !readable.contains(&event.topic);
+        self.pending.take_if(lost);
+        for event in &mut self.recent {
+            event.take_if(lost);
+        }
+        let followed = self.listener.topics();
+        if !followed.is_subset(&readable) {
+            // Those that still wait in the listener are then left out too.
+            let topics = followed.intersection(&readable).copied().collect();
+            self.listener.follow(topics).await?;
+        }
+        Ok(())
     }
 
     /// Forgets the events up to this one, because the client has them.
@@ -203,7 +275,7 @@ impl Events {
         };
         // Follow what the user can read now, before the client hears of the change.
         // Messages sent between the commit and now are only in the history.
-        match &*event {
+        match &*event.op {
             // The user created or joined a server. The database decides which channels to follow,
             // not the event.
             GatewayOp::ServerCreate(server) => {
@@ -215,7 +287,7 @@ impl Events {
                 let mut connection = db.acquire().await?;
                 let fresh = servers::find_with_channels(&mut connection, server.server.id);
                 if let Some(fresh) = fresh.await? {
-                    event = Arc::new(GatewayOp::ServerCreate(fresh));
+                    event.op = Arc::new(GatewayOp::ServerCreate(fresh));
                 }
             }
             // Only this channel changes, so only it is checked. Every member of a big server hears
@@ -243,7 +315,7 @@ impl Events {
         if self.recent.len() >= self.limit {
             self.recent.pop_front();
         }
-        self.recent.push_back(event);
+        self.recent.push_back(Some(event));
         self.last_seq += 1;
         Ok(())
     }
