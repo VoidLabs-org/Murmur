@@ -88,7 +88,7 @@ Clients reach two services. Redis carries live events to the gateway and the eve
 
 Each connection also follows a topic of its own user. Creating or joining a server publishes `SERVER_CREATE` there after the commit, and the gateway then subscribes the connection to the server's channels before passing the event on. Messages sent between the commit and that moment reach the client only through the history route.
 
-Each connection also follows a topic per server it belongs to, which carries `CHANNEL_CREATE`, `CHANNEL_UPDATE` and `CHANNEL_DELETE` to every member. Before passing on `CHANNEL_CREATE` the gateway checks that the user can read the new channel and follows it, so its messages arrive without reconnecting; on `CHANNEL_DELETE` it stops following the channel. It checks only that channel, because every member of a large server hears of the change at once.
+Each connection also follows a topic per server it belongs to, which carries `MEMBER_JOIN`, `CHANNEL_CREATE`, `CHANNEL_UPDATE` and `CHANNEL_DELETE` to every member. When someone joins, `MEMBER_JOIN` is published before their `SERVER_CREATE`, so their own connections, which do not follow the server yet, normally do not receive it. Before passing on `CHANNEL_CREATE` the gateway checks that the user can read the new channel and follows it, so its messages arrive without reconnecting; on `CHANNEL_DELETE` it stops following the channel. It checks only that channel, because every member of a large server hears of the change at once.
 
 **Reconnects.** Each client remembers the `seq` of the last event it saw. After a dropped connection it reconnects, sends that `seq` in a resume request and receives what it missed. If the gap is too large, it identifies again and refetches over REST.
 

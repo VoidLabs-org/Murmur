@@ -16,8 +16,8 @@ use murmur_db::{
     servers::{self, CreateServerError, NewServer},
 };
 use murmur_protocol::{
-    CreateInviteRequest, CreateServerRequest, ErrorCode, GatewayOp, Invite, InviteExpiry,
-    ServerList, ServerWithChannels,
+    CreateInviteRequest, CreateServerRequest, ErrorCode, GatewayOp, Invite, InviteExpiry, Member,
+    Presence, ServerList, ServerWithChannels,
 };
 use tracing::Instrument;
 use uuid::Uuid;
@@ -177,10 +177,22 @@ async fn accept_and_announce(
     max_servers: u32,
     max_members: u32,
 ) -> Result<ServerWithChannels, AcceptError> {
-    let Accepted { server, joined } =
+    let Accepted { server, new_member } =
         invites::accept(&db, user_id, &code, max_servers, max_members).await?;
     // A member who accepts again changes nothing, so nothing is announced.
-    if joined {
+    if let Some(user) = new_member {
+        let server_id = server.server.id;
+        let event = GatewayOp::MemberJoin {
+            server_id,
+            member: Member {
+                user,
+                // Presence is not tracked yet, so nobody is known to be online.
+                presence: Presence::Offline,
+            },
+        };
+        // Before the user's own connections follow the server, so that they normally do not hear
+        // of themselves. They learn of the server from the next event.
+        events.publish(Topic::Server(server_id), &event).await;
         announce(&events, user_id, &server).await;
     }
     Ok(server)
