@@ -10,7 +10,7 @@ use axum::{
     response::Response,
 };
 use murmur_auth::AccessClaims;
-use murmur_common::error::ApiError;
+use murmur_common::{error::ApiError, events::EventsLost};
 use murmur_db::{PgPool, servers, users};
 use murmur_protocol::{
     ClientFrame, ClientOp, CloseCode, CurrentUser, ErrorCode, GatewayFrame, GatewayOp, Secret,
@@ -78,7 +78,9 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) {
         End::Close(code) => (code.into(), format!("{code:?}")),
         End::Resumed => (close_code::NORMAL, "Resumed".to_owned()),
         End::Failed(error) => {
-            tracing::error!("connection failed: {error:#}");
+            if !error.is::<EventsLost>() {
+                tracing::error!("connection failed: {error:#}");
+            }
             (close_code::ERROR, "InternalError".to_owned())
         }
     };
@@ -99,6 +101,12 @@ enum End {
     Resumed,
     /// Something failed on our side.
     Failed(anyhow::Error),
+}
+
+impl From<EventsLost> for End {
+    fn from(error: EventsLost) -> Self {
+        Self::Failed(error.into())
+    }
 }
 
 impl From<murmur_db::Error> for End {
@@ -198,7 +206,7 @@ async fn prepare_ready(
     loop {
         // Before reading anything that `READY` holds. An event that comes in between is then sent
         // after it, instead of being lost.
-        listener.follow(topics.clone()).await.map_err(End::Failed)?;
+        listener.follow(topics.clone()).await?;
         let user = find_user(state, access).await?;
         let servers = servers::list_with_channels_for_member(&state.db, user.id).await?;
         let topics_now = readable_topics(&state.db, user.id).await?;
@@ -324,7 +332,7 @@ async fn pass_on_events_until_heartbeat(
                 continue;
             }
             waited = events.wait() => {
-                waited.map_err(End::Failed)?;
+                waited?;
                 events.record(db).await.map_err(End::Failed)?;
                 continue;
             }

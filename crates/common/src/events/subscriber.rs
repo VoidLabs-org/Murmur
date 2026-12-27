@@ -1,11 +1,13 @@
 use std::{
     collections::{HashMap, HashSet},
+    error::Error,
+    fmt::{self, Display, Formatter},
     future::pending,
     sync::Arc,
     time::Duration,
 };
 
-use anyhow::{Context, anyhow};
+use anyhow::anyhow;
 use futures_util::StreamExt;
 use murmur_protocol::GatewayOp;
 use redis::{
@@ -45,13 +47,15 @@ impl Subscriber {
     pub fn new(settings: &RedisSettings, check_interval: Duration) -> anyhow::Result<Self> {
         let (commands, receiver) = mpsc::unbounded_channel();
         let task = SubscriberTask {
+            commands: receiver,
             client: client(settings)?,
             key_prefix: settings.key_prefix.clone(),
             connection: None,
+            failing: false,
             listeners: HashMap::new(),
             followers: HashMap::new(),
         };
-        tokio::spawn(task.run(receiver, check_interval));
+        tokio::spawn(task.run(check_interval));
         Ok(Self { commands })
     }
 
@@ -72,6 +76,20 @@ impl Subscriber {
     }
 }
 
+/// The connection to Redis failed, so live events may be missing.
+///
+/// The [`Subscriber`] logs this once for everyone, so whoever gets this need not log it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventsLost;
+
+impl Display for EventsLost {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("live events were lost")
+    }
+}
+
+impl Error for EventsLost {}
+
 /// Receives the events of the topics it follows, in the order Redis delivered them.
 pub struct Listener {
     id: Uuid,
@@ -85,14 +103,14 @@ impl Listener {
     /// and none of any other topic is returned.
     ///
     /// After an error the listener is of no more use.
-    pub async fn follow(&mut self, topics: HashSet<Topic>) -> anyhow::Result<()> {
+    pub async fn follow(&mut self, topics: HashSet<Topic>) -> Result<(), EventsLost> {
         let (done, answer) = oneshot::channel();
         let _ = self.commands.send(Command::Follow {
             id: self.id,
             topics: topics.clone(),
             done,
         });
-        answer.await.context("cannot subscribe to live events")?;
+        answer.await.map_err(|_| EventsLost)?;
         self.topics = topics;
         Ok(())
     }
@@ -102,14 +120,13 @@ impl Listener {
         &self.topics
     }
 
-    /// Waits for the next event. `None` means that the connection to Redis was lost, so events may
-    /// be missing. Dropping the future loses nothing.
-    pub async fn next(&mut self) -> Option<Event> {
+    /// Waits for the next event. Dropping the future loses nothing.
+    pub async fn next(&mut self) -> Result<Event, EventsLost> {
         loop {
-            let event = self.events.recv().await?;
+            let event = self.events.recv().await.ok_or(EventsLost)?;
             // Events of a topic that is no longer followed can still be waiting.
             if self.topics.contains(&event.topic) {
-                return Some(event);
+                return Ok(event);
             }
         }
     }
@@ -148,10 +165,13 @@ enum Command {
 /// The task behind a [`Subscriber`]. It does one thing at a time, so subscribing and unsubscribing
 /// can never overtake each other.
 struct SubscriberTask {
+    commands: mpsc::UnboundedReceiver<Command>,
     client: redis::Client,
     key_prefix: String,
     /// Empty until the first listener follows something or after a failure.
     connection: Option<Connection>,
+    /// Whether the last attempt to reach Redis failed. Only the first failure in a row is logged.
+    failing: bool,
     listeners: HashMap<Uuid, ListenerEntry>,
     /// Who follows each topic. A topic that nobody follows is not in here.
     followers: HashMap<Topic, HashSet<Uuid>>,
@@ -170,17 +190,13 @@ struct ListenerEntry {
 }
 
 impl SubscriberTask {
-    async fn run(
-        mut self,
-        mut commands: mpsc::UnboundedReceiver<Command>,
-        check_interval: Duration,
-    ) {
+    async fn run(mut self, check_interval: Duration) {
         let mut checks = interval(check_interval);
         checks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut batch = Vec::new();
         loop {
             tokio::select! {
-                count = commands.recv_many(&mut batch, MAX_BATCH) => {
+                count = self.commands.recv_many(&mut batch, MAX_BATCH) => {
                     if count == 0 {
                         return;
                     }
@@ -225,8 +241,17 @@ impl SubscriberTask {
         if self.connection.is_none() && waiting.is_empty() {
             return;
         }
-        match self.update_subscriptions(&changed).await {
+        match in_time(
+            ANSWER_LIMIT,
+            self.update_subscriptions(&changed, !waiting.is_empty()),
+        )
+        .await
+        {
             Ok(()) => {
+                if self.failing {
+                    self.failing = false;
+                    tracing::info!("receiving live events from Redis again");
+                }
                 for done in waiting {
                     let _ = done.send(());
                 }
@@ -258,11 +283,16 @@ impl SubscriberTask {
     }
 
     /// Subscribes to those of the topics that someone follows, and unsubscribes from the others.
-    async fn update_subscriptions(&mut self, changed: &HashSet<Topic>) -> anyhow::Result<()> {
+    /// With `confirm`, it succeeds only if Redis still answers, even if there is nothing to change.
+    async fn update_subscriptions(
+        &mut self,
+        changed: &HashSet<Topic>,
+        confirm: bool,
+    ) -> anyhow::Result<()> {
         let connection = if let Some(connection) = &mut self.connection {
             connection
         } else {
-            let connection = in_time(ANSWER_LIMIT, self.client.get_async_pubsub()).await?;
+            let connection = self.client.get_async_pubsub().await?;
             let (sink, messages) = connection.split();
             self.connection.insert(Connection {
                 sink,
@@ -284,10 +314,12 @@ impl SubscriberTask {
         }
         // Redis refuses either command without a topic.
         if !subscribe.is_empty() {
-            in_time(ANSWER_LIMIT, connection.sink.subscribe(subscribe)).await?;
+            connection.sink.subscribe(subscribe).await?;
+        } else if confirm {
+            connection.sink.ping::<Value>().await?;
         }
         if !unsubscribe.is_empty() {
-            in_time(ANSWER_LIMIT, connection.sink.unsubscribe(unsubscribe)).await?;
+            connection.sink.unsubscribe(unsubscribe).await?;
         }
         Ok(())
     }
@@ -325,10 +357,18 @@ impl SubscriberTask {
         }
     }
 
-    /// Forgets the connection and every listener, whose [`Listener::next`] then returns `None`.
+    /// Forgets the connection and every listener, which then get [`EventsLost`].
     fn disconnect(&mut self, reason: &anyhow::Error) {
-        tracing::error!("lost the connection to Redis, so live events may be missing: {reason:#}");
+        if !self.failing {
+            self.failing = true;
+            tracing::error!(
+                "lost the connection to Redis, so live events may be missing: {reason:#}"
+            );
+        }
         self.connection = None;
+        // Whoever asked for something during this attempt fails with it. Otherwise they would wait
+        // for the next one too, which can take as long again.
+        while self.commands.try_recv().is_ok() {}
         self.listeners.clear();
         self.followers.clear();
     }

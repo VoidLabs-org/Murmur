@@ -21,6 +21,7 @@ pub struct Proxy {
     rejecting: Arc<AtomicBool>,
     silence: watch::Sender<()>,
     paused: watch::Sender<bool>,
+    down: watch::Sender<bool>,
 }
 
 impl Proxy {
@@ -32,15 +33,25 @@ impl Proxy {
         let rejecting = Arc::new(AtomicBool::new(rejecting));
         let (silence, silenced) = watch::channel(());
         let (paused, pause) = watch::channel(false);
+        let (down, is_down) = watch::channel(false);
         let reject = rejecting.clone();
         tokio::spawn(async move {
             while let Ok((client, _)) = listener.accept().await {
-                if reject.load(Ordering::SeqCst) {
+                if *is_down.borrow() {
+                    drop(client);
+                } else if reject.load(Ordering::SeqCst) {
                     tokio::spawn(answer_with_errors(client));
                 } else {
                     let mut silenced = silenced.clone();
                     silenced.mark_unchanged();
-                    tokio::spawn(forward(client, silenced, pause.clone()));
+                    let mut is_down = is_down.clone();
+                    let forwarding = forward(client, silenced, pause.clone());
+                    tokio::spawn(async move {
+                        tokio::select! {
+                            () = forwarding => {}
+                            () = until(&mut is_down, true) => {}
+                        }
+                    });
                 }
             }
         });
@@ -49,7 +60,14 @@ impl Proxy {
             rejecting,
             silence,
             paused,
+            down,
         }
+    }
+
+    /// Closes every open connection and every new one, as if Redis had stopped, until `down` is
+    /// false again.
+    pub fn set_down(&self, down: bool) {
+        self.down.send_replace(down);
     }
 
     /// Holds everything back until `paused` is false again. Nothing is lost.
@@ -101,6 +119,6 @@ async fn forward(
     }
 }
 
-async fn until(pause: &mut watch::Receiver<bool>, value: bool) {
-    let _ = pause.wait_for(|paused| *paused == value).await;
+async fn until(state: &mut watch::Receiver<bool>, value: bool) {
+    let _ = state.wait_for(|state| *state == value).await;
 }
