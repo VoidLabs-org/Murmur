@@ -18,9 +18,13 @@ pub struct Settings {
     pub heartbeat_timeout: Duration,
     /// How long a new connection may take to identify before it is closed.
     pub identify_timeout: Duration,
-    /// How long checking an access token and collecting what `READY` holds may take before the
-    /// connection is closed.
+    /// How long starting or resuming a gateway session may take, from checking the access token
+    /// until it is ready, before the connection is closed.
     pub ready_timeout: Duration,
+    /// How long a gateway session is kept after its connection drops, so that the client can resume.
+    pub resume_window: Duration,
+    /// How many events a client may miss and still resume. At least 1.
+    pub resume_events: usize,
 }
 
 impl Settings {
@@ -34,6 +38,8 @@ impl Settings {
             heartbeat_timeout: Duration::from_secs(60),
             identify_timeout: Duration::from_secs(10),
             ready_timeout: Duration::from_secs(5),
+            resume_window: Duration::from_secs(2 * 60),
+            resume_events: 1000,
         }
     }
 }

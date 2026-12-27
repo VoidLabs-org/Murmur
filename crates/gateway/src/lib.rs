@@ -1,6 +1,7 @@
 //! WebSocket gateway.
 
 mod connection;
+mod gateway_session;
 mod settings;
 
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use murmur_db::PgPool;
 use murmur_protocol::{HealthResponse, HealthStatus};
 use tower_http::trace::TraceLayer;
 
+use gateway_session::GatewaySessions;
 pub use settings::Settings;
 
 /// What every connection can use.
@@ -19,6 +21,7 @@ struct AppState {
     db: PgPool,
     access_tokens: AccessTokenChecker,
     events: Subscriber,
+    gateway_sessions: Arc<GatewaySessions>,
     settings: Settings,
 }
 
@@ -29,6 +32,7 @@ pub fn app(db: PgPool, settings: Settings) -> anyhow::Result<Router> {
         db,
         access_tokens: AccessTokenChecker::new(&settings.signing_secret)?,
         events: Subscriber::new(&settings.redis, settings.redis_check_interval)?,
+        gateway_sessions: Arc::default(),
         settings,
     };
     let routes = Router::new()

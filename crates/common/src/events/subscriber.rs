@@ -59,7 +59,7 @@ impl Subscriber {
     pub fn listen(&self) -> Listener {
         let id = Uuid::now_v7();
         // Has no limit yet. A client that stops reading also stops its heartbeats from being
-        // answered, which closes its connection and drops the listener.
+        // answered, which closes its connection. The gateway then empties this queue by itself.
         let (sender, events) = mpsc::unbounded_channel();
         // The task outlives this subscriber, so sending a command cannot fail.
         let _ = self.commands.send(Command::Listen { id, events: sender });
@@ -76,7 +76,7 @@ impl Subscriber {
 pub struct Listener {
     id: Uuid,
     topics: HashSet<Topic>,
-    events: mpsc::UnboundedReceiver<Arc<Event>>,
+    events: mpsc::UnboundedReceiver<Event>,
     commands: mpsc::UnboundedSender<Command>,
 }
 
@@ -104,12 +104,12 @@ impl Listener {
 
     /// Waits for the next event. `None` means that the connection to Redis was lost, so events may
     /// be missing. Dropping the future loses nothing.
-    pub async fn next(&mut self) -> Option<GatewayOp> {
+    pub async fn next(&mut self) -> Option<Arc<GatewayOp>> {
         loop {
             let event = self.events.recv().await?;
             // Events of a topic that is no longer followed can still be waiting.
             if self.topics.contains(&event.topic) {
-                return Some(event.op.clone());
+                return Some(event.op);
             }
         }
     }
@@ -121,16 +121,17 @@ impl Drop for Listener {
     }
 }
 
-/// Every listener shares one copy.
+#[derive(Clone)]
 struct Event {
     topic: Topic,
-    op: GatewayOp,
+    /// Every listener shares one copy.
+    op: Arc<GatewayOp>,
 }
 
 enum Command {
     Listen {
         id: Uuid,
-        events: mpsc::UnboundedSender<Arc<Event>>,
+        events: mpsc::UnboundedSender<Event>,
     },
     Follow {
         id: Uuid,
@@ -163,7 +164,7 @@ struct Connection {
 
 /// What the task knows about one [`Listener`].
 struct ListenerEntry {
-    events: mpsc::UnboundedSender<Arc<Event>>,
+    events: mpsc::UnboundedSender<Event>,
     topics: HashSet<Topic>,
 }
 
@@ -313,7 +314,10 @@ impl SubscriberTask {
             tracing::error!(?topic, "ignoring an event that this gateway cannot read");
             return;
         };
-        let event = Arc::new(Event { topic, op });
+        let event = Event {
+            topic,
+            op: Arc::new(op),
+        };
         for listener in followers.iter().filter_map(|id| self.listeners.get(id)) {
             // It fails only for a listener that is already gone.
             let _ = listener.events.send(event.clone());

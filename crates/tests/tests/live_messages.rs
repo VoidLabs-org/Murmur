@@ -311,7 +311,9 @@ async fn subscriber_counts(redis: &redis::Client, pattern: &str) -> Vec<u64> {
 
 #[sqlx::test(migrations = false)]
 async fn a_gateway_subscribes_once_however_many_clients_need_a_channel(db: PgPool) {
-    let setup = Setup::new(db);
+    let mut setup = Setup::new(db);
+    // A gateway session follows its topics until it can no longer be resumed.
+    setup.gateway.resume_window = Duration::from_millis(100);
     let key_prefix = setup.gateway.redis.key_prefix.clone();
     // Each connection also follows its user's own topic, so count only the channels.
     let channels = format!("{key_prefix}events:channel:*");
