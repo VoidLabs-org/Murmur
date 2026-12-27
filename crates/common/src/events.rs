@@ -8,7 +8,7 @@ mod subscriber;
 use uuid::Uuid;
 
 pub use publisher::Publisher;
-pub use subscriber::{Listener, Subscriber};
+pub use subscriber::{Event, Listener, Subscriber};
 
 /// What an event is about, which decides who receives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
