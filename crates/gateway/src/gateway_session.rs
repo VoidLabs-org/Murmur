@@ -9,8 +9,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::Context;
-use murmur_common::events::{Event, Listener, Topic};
+use murmur_common::events::{Event, EventsLost, Listener, Topic};
 use murmur_db::{
     PgPool,
     permissions::{ChannelPermissions, ServerRole},
@@ -173,7 +172,9 @@ pub async fn keep(state: Arc<AppState>, mut session: GatewaySession) {
             }
             recorded = session.events.record_next(&state.db) => if let Err(error) = recorded {
                 // Events may be missing now, so the client has to start again.
-                tracing::error!("cannot keep a gateway session: {error:#}");
+                if !error.is::<EventsLost>() {
+                    tracing::error!("cannot keep a gateway session: {error:#}");
+                }
                 return;
             }
         }
@@ -260,10 +261,9 @@ impl Events {
     }
 
     /// Waits until there is an event to [record](Self::record).
-    pub async fn wait(&mut self) -> anyhow::Result<()> {
+    pub async fn wait(&mut self) -> Result<(), EventsLost> {
         if self.pending.is_none() {
-            let event = self.listener.next().await;
-            self.pending = Some(event.context("live events were lost")?);
+            self.pending = Some(self.listener.next().await?);
         }
         Ok(())
     }

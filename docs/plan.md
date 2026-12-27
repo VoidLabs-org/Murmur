@@ -233,7 +233,7 @@ Logging out closes only the connections of that session. An access token that ex
 - Access is checked again before a replay. Events of a channel the user can no longer read are left out, so `seq` can skip numbers.
 - If the old connection still looks open, the new one takes over and the old one closes with the standard code 1000.
 - After `INVALID_SESSION` the client drops its cached messages, identifies again and loads the newest 50 of the open channel. Other channels reload when opened. Fetching only newer messages would miss edits and deletes.
-- A gateway that loses its Redis connection may have missed events, so it ends all its gateway sessions.
+- A gateway that loses its Redis connection may have missed events, so it closes every connection with 1011 and ends all its gateway sessions. It sends no `READY` until it can subscribe again.
 - Messages sent at the same moment can arrive in another order than their IDs, because they are published after the commit. The client sorts them by ID, and never uses the last live message as an `after` cursor.
 - Each connection has a bounded outgoing queue. A client that cannot keep up is disconnected with `TooSlow` instead of slowing the gateway.
 - Events are filtered per user: the gateway only sends events for channels the user has permission to view.

@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use murmur_protocol::GatewayOp;
 use redis::RedisError;
 
@@ -8,6 +10,8 @@ use crate::{config::RedisSettings, redis_connection::RedisConnection};
 pub struct Publisher {
     redis: RedisConnection,
     key_prefix: String,
+    /// How many events failed since the last one that worked.
+    failures: AtomicU64,
 }
 
 impl Publisher {
@@ -16,14 +20,23 @@ impl Publisher {
         Ok(Self {
             redis: RedisConnection::new(settings)?,
             key_prefix: settings.key_prefix.clone(),
+            failures: AtomicU64::new(0),
         })
     }
 
     /// Publishes an event. Call it only after the change is committed.
     ///
-    /// A failure is logged and not returned, because the change itself is already saved.
+    /// A failure is not returned, because the change itself is already saved. Only the first in a
+    /// row is logged, so that an outage of Redis does not flood the log.
     pub async fn publish(&self, topic: Topic, event: &GatewayOp) {
-        if let Err(error) = self.try_publish(topic, event).await {
+        let Err(error) = self.try_publish(topic, event).await else {
+            let lost = self.failures.swap(0, Ordering::Relaxed);
+            if lost > 0 {
+                tracing::info!(lost, "publishing events again");
+            }
+            return;
+        };
+        if self.failures.fetch_add(1, Ordering::Relaxed) == 0 {
             // Redis can quote the command it refuses, and this one holds the event, so only the
             // code of its answer is logged.
             let code = error
