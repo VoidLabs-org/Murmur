@@ -1,4 +1,4 @@
-use murmur_protocol::{Invite, InviteExpiry, Secret, ServerWithChannels};
+use murmur_protocol::{Invite, InviteExpiry, Secret, ServerWithChannels, User};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -91,8 +91,8 @@ impl From<sqlx::Error> for AcceptError {
 #[derive(Debug)]
 pub struct Accepted {
     pub server: ServerWithChannels,
-    /// False if the user was a member already, so nothing changed.
-    pub joined: bool,
+    /// The new member, or `None` if the user was a member already, so nothing changed.
+    pub new_member: Option<User>,
 }
 
 /// Makes the user a member of the invite's server and counts a use, or changes nothing.
@@ -124,7 +124,9 @@ pub async fn accept(
     )
     .fetch_one(&mut *transaction)
     .await?;
-    if !already_member {
+    let new_member = if already_member {
+        None
+    } else {
         // Serialises everyone joining this server, so that the member count stays right. The
         // server can be gone if it was deleted since the invite was read.
         sqlx::query_scalar!(
@@ -170,16 +172,21 @@ pub async fn accept(
         )
         .execute(&mut *transaction)
         .await?;
-    }
+        let user = sqlx::query_as!(
+            User,
+            "SELECT id, username, display_name FROM users WHERE id = $1",
+            user_id,
+        )
+        .fetch_one(&mut *transaction)
+        .await?;
+        Some(user)
+    };
 
     let server = find_with_channels(&mut transaction, server_id)
         .await?
         .ok_or(AcceptError::Invalid)?;
     transaction.commit().await?;
-    Ok(Accepted {
-        server,
-        joined: !already_member,
-    })
+    Ok(Accepted { server, new_member })
 }
 
 #[cfg(test)]
