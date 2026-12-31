@@ -19,6 +19,7 @@ fn long_text() -> String {
 /// Settings under which a client counts as too slow after a few long messages.
 fn setup(db: PgPool, max_waiting_events: usize) -> Setup {
     let mut setup = Setup::new(db);
+    setup.api.message_limit_per_user.requests = 10_000;
     setup.gateway.max_waiting_events = max_waiting_events;
     setup.gateway_send_buffer = Some(16 * 1024);
     setup

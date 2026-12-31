@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use redis::{FromRedisValue, Pipeline, aio::MultiplexedConnection};
+use redis::{FromRedisValue, Pipeline, RedisError, aio::MultiplexedConnection};
 use tokio::{sync::Mutex, time::timeout};
 
 use crate::config::RedisSettings;
@@ -54,6 +54,17 @@ impl RedisConnection {
         *shared = Some(connection.clone());
         Ok(connection)
     }
+}
+
+/// Describes a failure for the log.
+///
+/// Redis can quote the command it refuses, which can hold a password or a message, so only the code
+/// of its answer is included.
+pub(crate) fn loggable_reason(error: &anyhow::Error) -> String {
+    let code = error
+        .downcast_ref::<RedisError>()
+        .and_then(RedisError::code);
+    code.map_or_else(|| format!("{error:#}"), str::to_owned)
 }
 
 /// Runs one step, or returns an error if it takes longer than `limit`.

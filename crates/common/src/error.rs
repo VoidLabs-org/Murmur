@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use axum::{
     Json,
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use murmur_protocol::{ErrorCode, ErrorResponse};
@@ -12,6 +12,8 @@ use murmur_protocol::{ErrorCode, ErrorResponse};
 pub struct ApiError {
     status: StatusCode,
     body: ErrorResponse,
+    /// Sent as the `Retry-After` header, in seconds.
+    retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -23,6 +25,7 @@ impl ApiError {
                 message: message.to_owned(),
                 details: BTreeMap::new(),
             },
+            retry_after: None,
         }
     }
 
@@ -61,12 +64,17 @@ impl ApiError {
         )
     }
 
-    pub fn rate_limited() -> Self {
-        Self::new(
+    /// `wait` is how long until the client may try again.
+    pub fn rate_limited(wait: Duration) -> Self {
+        let mut error = Self::new(
             StatusCode::TOO_MANY_REQUESTS,
             ErrorCode::RateLimited,
             "Too many attempts. Try again later.",
-        )
+        );
+        // Rounded up, so that a client that waits this long is not refused again.
+        let seconds = wait.as_millis().div_ceil(1000).max(1);
+        error.retry_after = Some(u64::try_from(seconds).unwrap_or(u64::MAX));
+        error
     }
 }
 
@@ -84,6 +92,12 @@ impl<E: Into<anyhow::Error>> From<E> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.status, Json(self.body)).into_response()
+        let mut response = (self.status, Json(self.body)).into_response();
+        if let Some(seconds) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        response
     }
 }

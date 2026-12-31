@@ -4,16 +4,18 @@ use murmur_common::{
     error::ApiError,
     rate_limit::{RateLimit, RateLimiter},
 };
+use uuid::Uuid;
 
 use crate::Settings;
 
-/// The limits on the routes that anyone can call without logging in.
+/// The limits on sending messages, and on the routes that anyone can call without logging in.
 pub struct RateLimits {
     limiter: RateLimiter,
     login_per_email_and_ip: RateLimit,
     login_per_ip: RateLimit,
     register_per_ip: RateLimit,
     refresh_per_ip: RateLimit,
+    messages_per_user: RateLimit,
 }
 
 impl RateLimits {
@@ -24,6 +26,7 @@ impl RateLimits {
             login_per_ip: settings.login_limit_per_ip,
             register_per_ip: settings.register_limit_per_ip,
             refresh_per_ip: settings.refresh_limit_per_ip,
+            messages_per_user: settings.message_limit_per_user,
         })
     }
 
@@ -55,12 +58,23 @@ impl RateLimits {
             .await
     }
 
-    async fn check(&self, name: &str, subject: &str, limit: RateLimit) -> Result<(), ApiError> {
-        if self.limiter.allow(name, subject, limit).await {
-            Ok(())
-        } else {
-            Err(ApiError::rate_limited())
-        }
+    /// Counts messages in all channels together.
+    pub async fn check_message(&self, user_id: Uuid) -> Result<(), ApiError> {
+        let user = user_id.to_string();
+        self.check("message_user", &user, self.messages_per_user)
+            .await
+    }
+
+    async fn check(
+        &self,
+        name: &'static str,
+        subject: &str,
+        limit: RateLimit,
+    ) -> Result<(), ApiError> {
+        self.limiter
+            .allow(name, subject, limit)
+            .await
+            .map_err(ApiError::rate_limited)
     }
 }
 

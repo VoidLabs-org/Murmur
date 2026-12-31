@@ -42,6 +42,8 @@ pub async fn send(
     }
     let JsonBody(request) = JsonBody::<SendMessageRequest>::from_request(request, &state).await?;
     let message = NewMessage::parse(request).map_err(ApiError::validation_failed)?;
+    // Counted after validation, so that a text that is empty or too long does not use up the limit.
+    state.rate_limits.check_message(access.user_id).await?;
     let saved = save_and_publish(
         state.db.clone(),
         state.events.clone(),

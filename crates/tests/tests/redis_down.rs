@@ -2,12 +2,14 @@
 
 use std::time::Duration;
 
-use murmur_tests::{Setup, ada, grace, login_ok, logs, refresh_ok, register_ok};
+use murmur_tests::{
+    Setup, ada, create_server_ok, grace, login_ok, logs, refresh_ok, register_ok, send_ok,
+};
 use sqlx::PgPool;
 use tokio::{net::TcpListener, time::timeout};
 
 #[sqlx::test(migrations = false)]
-async fn accounts_work_without_redis_and_each_failure_is_logged(db: PgPool) {
+async fn accounts_and_messages_work_without_redis_and_each_limit_logs_it(db: PgPool) {
     logs::capture("info");
     // Nothing listens on the first port. The second accepts connections but never answers.
     let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -19,8 +21,9 @@ async fn accounts_work_without_redis_and_each_failure_is_logged(db: PgPool) {
     for (redis, user) in [(closed_addr, ada()), (silent_addr, grace())] {
         let mut setup = Setup::new(db.clone());
         setup.api.redis.url = format!("redis://:hunter2@{redis}").into();
-        // Without a count, even this allows everything.
+        // Without a count, even these allow everything.
         setup.api.register_limit_per_ip.requests = 0;
+        setup.api.message_limit_per_user.requests = 0;
         let murmur = setup.start().await;
         logs::take();
 
@@ -42,6 +45,16 @@ async fn accounts_work_without_redis_and_each_failure_is_logged(db: PgPool) {
             .await
             .expect("refreshing should not wait for Redis");
         assert_error_logged("refresh_ip");
+
+        let server = create_server_ok(&murmur, &session.access_token, "Engines").await;
+        logs::take();
+        timeout(
+            patience,
+            send_ok(&murmur, &session, server.channels[0].id, "Hello"),
+        )
+        .await
+        .expect("sending should not wait for Redis");
+        assert_error_logged("message_user");
     }
 }
 
