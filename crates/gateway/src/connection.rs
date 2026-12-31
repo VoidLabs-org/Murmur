@@ -145,6 +145,7 @@ async fn start(socket: &mut WebSocket, state: &AppState) -> Result<(GatewaySessi
                     Err(End::Failed(anyhow!("preparing READY took too long")))
                 })?;
                 // Until the client has `READY`, it cannot resume, so nothing is kept if this fails.
+                // For the same reason only the deadline applies, not the limit of waiting events.
                 let deadline = Instant::now() + settings.heartbeat_timeout;
                 let sent = send(socket, Some(READY_SEQ), &ready);
                 before(deadline, CloseCode::HeartbeatTimeout, sent).await?;
@@ -212,7 +213,7 @@ async fn prepare_ready(
         let topics_now = readable_topics(&state.db, user.id).await?;
         if topics_now == topics {
             let id = Uuid::now_v7();
-            let events = Events::new(user.id, listener, state.settings.resume_events);
+            let events = Events::new(user.id, listener, &state.settings);
             let session = state
                 .gateway_sessions
                 .register(id, access.session_id, events);
@@ -277,6 +278,7 @@ async fn serve(
     mut session: GatewaySession,
     last_seq: u64,
 ) -> End {
+    session.events.excuse_waiting();
     let end = tokio::select! {
         Err(end) = pass_on_events(socket, &state, &mut session.events, last_seq) => end,
         // Even while this connection is stuck, because the client may have left it long ago.
@@ -289,6 +291,10 @@ async fn serve(
             return End::Resumed;
         }
     };
+    if matches!(end, End::Close(CloseCode::TooSlow)) {
+        let events = &mut session.events;
+        events.make_room_for_waiting(state.settings.resume_events);
+    }
     // After a failure on our side events may be missing, so the client has to start again.
     if !matches!(end, End::Failed(_)) {
         // In a task of its own, so that closing the connection does not delay a resume.
@@ -327,7 +333,7 @@ async fn pass_on_events_until_heartbeat(
             biased;
             op = receive(socket) => op?,
             Some((seq, op)) = ready(unsent) => {
-                send(socket, Some(seq), &op).await?;
+                send_unless_too_slow(socket, Some(seq), &op, events).await?;
                 *last_seq = seq;
                 continue;
             }
@@ -343,7 +349,8 @@ async fn pass_on_events_until_heartbeat(
             } => {
                 // Never more than was sent, or the rest of a replay would be lost.
                 events.confirm(confirmed.min(*last_seq));
-                return send(socket, None, &GatewayOp::HeartbeatAck {}).await;
+                let ack = GatewayOp::HeartbeatAck {};
+                return send_unless_too_slow(socket, None, &ack, events).await;
             }
             // Nobody is told about these yet. They do not count as a heartbeat.
             ClientOp::Typing { .. } | ClientOp::PresenceUpdate { .. } => {}
@@ -372,6 +379,22 @@ async fn receive(socket: &mut WebSocket) -> Result<ClientOp, End> {
             Some(Ok(Message::Binary(_)) | Err(_)) => return Err(End::Close(CloseCode::BadFrame)),
             None => return Err(End::ClientLeft),
         }
+    }
+}
+
+/// Sends a frame, unless too many new events are waiting before the client has taken it in. Missed
+/// events that are being replayed do not count.
+async fn send_unless_too_slow(
+    socket: &mut WebSocket,
+    seq: Option<u64>,
+    op: &GatewayOp,
+    events: &Events,
+) -> Result<(), End> {
+    tokio::select! {
+        // A client that takes the frame at once is not slow, however many events are waiting.
+        biased;
+        sent = send(socket, seq, op) => sent,
+        () = events.wait_until_too_many() => Err(End::Close(CloseCode::TooSlow)),
     }
 }
 

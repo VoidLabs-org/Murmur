@@ -15,7 +15,7 @@
 pub mod logs;
 pub mod redis_proxy;
 
-use std::{env, time::Duration};
+use std::{env, net::SocketAddr, time::Duration};
 
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
@@ -32,7 +32,7 @@ use murmur_protocol::{
 };
 use reqwest::{Response, StatusCode};
 use tokio::{
-    net::{TcpListener, TcpSocket, TcpStream},
+    net::{TcpSocket, TcpStream},
     sync::oneshot,
     task::JoinHandle,
     time::timeout,
@@ -47,6 +47,9 @@ pub struct Setup {
     pub db: PgPool,
     pub api: murmur_api::Settings,
     pub gateway: murmur_gateway::Settings,
+    /// Makes the gateway's sockets hold about this many bytes for a client that does not read. The
+    /// system's default can be several MB.
+    pub gateway_send_buffer: Option<u32>,
 }
 
 impl Setup {
@@ -63,6 +66,7 @@ impl Setup {
             db,
             api: murmur_api::Settings::new(signing_secret.clone(), redis.clone()),
             gateway: murmur_gateway::Settings::new(signing_secret, redis),
+            gateway_send_buffer: None,
         }
     }
 
@@ -72,8 +76,8 @@ impl Setup {
         let api = murmur_api::app(self.db.clone(), self.api, background.clone())
             .await
             .expect("the API should start");
-        let api = Service::start(api, background).await;
-        let gateway = start_gateway(&self.db, &self.gateway).await;
+        let api = Service::start(api, background, None).await;
+        let gateway = start_gateway(&self.db, &self.gateway, self.gateway_send_buffer).await;
         Murmur {
             http: reqwest::Client::new(),
             api: api.addr.clone(),
@@ -82,14 +86,19 @@ impl Setup {
             gateway_service: gateway,
             db: self.db,
             gateway_settings: self.gateway,
+            gateway_send_buffer: self.gateway_send_buffer,
         }
     }
 }
 
-async fn start_gateway(db: &PgPool, settings: &murmur_gateway::Settings) -> Service {
+async fn start_gateway(
+    db: &PgPool,
+    settings: &murmur_gateway::Settings,
+    send_buffer: Option<u32>,
+) -> Service {
     let gateway =
         murmur_gateway::app(db.clone(), settings.clone()).expect("the gateway should start");
-    Service::start(gateway, TaskTracker::new()).await
+    Service::start(gateway, TaskTracker::new(), send_buffer).await
 }
 
 /// The running services.
@@ -103,12 +112,13 @@ pub struct Murmur {
     gateway_service: Service,
     db: PgPool,
     gateway_settings: murmur_gateway::Settings,
+    gateway_send_buffer: Option<u32>,
 }
 
 impl Murmur {
     /// Starts another gateway with the same settings. It stops when the returned value is dropped.
     pub async fn start_second_gateway(&self) -> Service {
-        start_gateway(&self.db, &self.gateway_settings).await
+        start_gateway(&self.db, &self.gateway_settings, self.gateway_send_buffer).await
     }
 
     /// Asks the gateway to stop, and fails if open connections hold it up.
@@ -143,10 +153,18 @@ impl Service {
             .expect("the service should not panic");
     }
 
-    async fn start(router: Router, background: TaskTracker) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
+    async fn start(router: Router, background: TaskTracker, send_buffer: Option<u32>) -> Self {
+        let socket = TcpSocket::new_v4().expect("a socket should exist");
+        if let Some(size) = send_buffer {
+            // Accepted connections inherit it.
+            socket
+                .set_send_buffer_size(size)
+                .expect("the buffer size can be set");
+        }
+        socket
+            .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
             .expect("a free port should exist");
+        let listener = socket.listen(1024).expect("the port can be listened on");
         let addr = listener.local_addr().expect("the listener has an address");
         let (stop, stop_requested) = oneshot::channel();
         let shutdown = async {
@@ -255,6 +273,23 @@ impl GatewayClient {
                 assert_eq!(u16::from(close.code), code.into(), "{}", close.reason);
             }
             other => panic!("expected the connection to close, got {other:?}"),
+        }
+    }
+
+    /// Returns every frame until the gateway closes the connection with this code.
+    pub async fn receive_until_closed(&mut self, code: impl Into<u16>) -> Vec<GatewayFrame> {
+        let mut frames = Vec::new();
+        loop {
+            match self.next().await {
+                Message::Text(text) => {
+                    frames.push(serde_json::from_str(&text).expect("a gateway frame"));
+                }
+                Message::Close(Some(close)) => {
+                    assert_eq!(u16::from(close.code), code.into(), "{}", close.reason);
+                    return frames;
+                }
+                other => panic!("expected a frame or the end, got {other:?}"),
+            }
         }
     }
 

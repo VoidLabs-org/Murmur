@@ -22,7 +22,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{AppState, Settings};
 
 /// `READY` is the first event of a gateway session.
 pub const READY_SEQ: u64 = 1;
@@ -196,18 +196,25 @@ pub struct Events {
     recent: VecDeque<Option<Event>>,
     /// How many recent events to keep.
     limit: usize,
+    /// How many new events may wait while the client does not take in a frame.
+    max_waiting: usize,
+    /// How many of the waiting events do not count towards that, because the client is not to blame
+    /// that they had to wait.
+    excused: usize,
 }
 
 impl Events {
     /// Starts after `READY`, which is never replayed.
-    pub fn new(user_id: Uuid, listener: Listener, limit: usize) -> Self {
+    pub fn new(user_id: Uuid, listener: Listener, settings: &Settings) -> Self {
         Self {
             user_id,
             listener,
             pending: None,
             last_seq: READY_SEQ,
             recent: VecDeque::new(),
-            limit,
+            limit: settings.resume_events,
+            max_waiting: settings.max_waiting_events,
+            excused: 0,
         }
     }
 
@@ -254,6 +261,23 @@ impl Events {
         self.last_seq - self.recent.len() as u64
     }
 
+    /// Waits until too many new events are waiting to be recorded.
+    pub async fn wait_until_too_many(&self) {
+        self.listener.reached(self.max_waiting + self.excused).await;
+    }
+
+    /// Does not count the events that are waiting now. Call it when a connection starts to serve
+    /// its client, which could not receive them before.
+    pub fn excuse_waiting(&mut self) {
+        self.excused = self.listener.waiting();
+    }
+
+    /// Makes room for the events that are waiting now on top of the usual limit. Otherwise a client
+    /// that is disconnected because of them during a replay could no longer resume it.
+    pub fn make_room_for_waiting(&mut self, usual_limit: usize) {
+        self.limit = usual_limit + self.listener.waiting();
+    }
+
     /// Waits for an event and records it.
     pub async fn record_next(&mut self, db: &PgPool) -> anyhow::Result<()> {
         self.wait().await?;
@@ -264,6 +288,7 @@ impl Events {
     pub async fn wait(&mut self) -> Result<(), EventsLost> {
         if self.pending.is_none() {
             self.pending = Some(self.listener.next().await?);
+            self.excused = self.excused.saturating_sub(1);
         }
         Ok(())
     }
@@ -273,6 +298,7 @@ impl Events {
         let Some(mut event) = self.pending.clone() else {
             return Ok(());
         };
+        let waiting = self.listener.waiting();
         // Follow what the user can read now, before the client hears of the change.
         // Messages sent between the commit and now are only in the history.
         match &*event.op {
@@ -317,6 +343,8 @@ impl Events {
         }
         self.recent.push_back(Some(event));
         self.last_seq += 1;
+        // These came while the gateway was busy with this one.
+        self.excused += self.listener.waiting().saturating_sub(waiting);
         Ok(())
     }
 }

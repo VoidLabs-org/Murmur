@@ -235,7 +235,7 @@ Logging out closes only the connections of that session. An access token that ex
 - After `INVALID_SESSION` the client drops its cached messages, identifies again and loads the newest 50 of the open channel. Other channels reload when opened. Fetching only newer messages would miss edits and deletes.
 - A gateway that loses its Redis connection may have missed events, so it closes every connection with 1011 and ends all its gateway sessions. It sends no `READY` until it can subscribe again.
 - Messages sent at the same moment can arrive in another order than their IDs, because they are published after the commit. The client sorts them by ID, and never uses the last live message as an `after` cursor.
-- Each connection has a bounded outgoing queue. A client that cannot keep up is disconnected with `TooSlow` instead of slowing the gateway.
+- Each connection has a bounded outgoing queue. A client that cannot keep up is disconnected with `TooSlow` instead of slowing the gateway. The limit applies while the client is not taking in a frame. Only new events count towards it, not a replay, or events that waited because the gateway was busy. While the client is still receiving `READY` it could not resume, so only the heartbeat timeout applies. Events that were waiting when it was disconnected do not use up the 1,000 of a resume.
 - Events are filtered per user: the gateway only sends events for channels the user has permission to view.
 - Payloads start as JSON for easy debugging; a binary encoding such as MessagePack can be negotiated later via a query parameter.
 

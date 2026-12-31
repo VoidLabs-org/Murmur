@@ -28,6 +28,9 @@ pub struct Settings {
     /// How many gateway sessions without a connection are kept for one user. Beyond it, the one that
     /// dropped first is forgotten, so that connecting over and over cannot fill the memory.
     pub kept_sessions_per_user: usize,
+    /// How many new events may wait for a client that is not taking in what it is sent. At this
+    /// many it is disconnected, so that it cannot fill the memory. A replay does not count.
+    pub max_waiting_events: usize,
 }
 
 impl Settings {
@@ -44,6 +47,7 @@ impl Settings {
             resume_window: Duration::from_secs(2 * 60),
             resume_events: 1000,
             kept_sessions_per_user: 10,
+            max_waiting_events: 256,
         }
     }
 }
