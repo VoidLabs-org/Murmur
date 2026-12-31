@@ -146,7 +146,7 @@ async fn start(socket: &mut WebSocket, state: &AppState) -> Result<(GatewaySessi
                 })?;
                 // Until the client has `READY`, it cannot resume, so nothing is kept if this fails.
                 let deadline = Instant::now() + settings.heartbeat_timeout;
-                let sent = send(socket, Some(READY_SEQ), &ready);
+                let sent = send_unless_too_slow(socket, Some(READY_SEQ), &ready, &session.events);
                 before(deadline, CloseCode::HeartbeatTimeout, sent).await?;
                 return Ok((session, READY_SEQ));
             }
@@ -212,7 +212,17 @@ async fn prepare_ready(
         let topics_now = readable_topics(&state.db, user.id).await?;
         if topics_now == topics {
             let id = Uuid::now_v7();
-            let events = Events::new(user.id, listener, state.settings.resume_events);
+            let mut events = Events::new(user.id, listener, &state.settings);
+            // The client is not to blame for what arrived meanwhile, so replay it after `READY`.
+            events
+                .record_waiting(&state.db)
+                .await
+                .map_err(End::Failed)?;
+            if !events.can_resume_after(READY_SEQ) {
+                return Err(End::Failed(anyhow!(
+                    "too many events arrived while preparing READY"
+                )));
+            }
             let session = state
                 .gateway_sessions
                 .register(id, access.session_id, events);
@@ -251,11 +261,17 @@ async fn resume(
     let Some(mut gateway_session) = sessions.take(id).await else {
         return Ok(None);
     };
-    if !gateway_session.events.can_resume_after(last_seq) {
+    let events = &mut gateway_session.events;
+    // What arrived before now was missed, so it belongs to the replay. Otherwise it could make the
+    // new connection count as too slow at once.
+    events
+        .record_waiting(&state.db)
+        .await
+        .map_err(End::Failed)?;
+    if !events.can_resume_after(last_seq) {
         // Its client can only start again, so forget it.
         return Ok(None);
     }
-    let events = &mut gateway_session.events;
     events.confirm(last_seq);
     events.check_access(&state.db).await.map_err(End::Failed)?;
     Ok(Some(gateway_session))
@@ -327,7 +343,7 @@ async fn pass_on_events_until_heartbeat(
             biased;
             op = receive(socket) => op?,
             Some((seq, op)) = ready(unsent) => {
-                send(socket, Some(seq), &op).await?;
+                send_unless_too_slow(socket, Some(seq), &op, events).await?;
                 *last_seq = seq;
                 continue;
             }
@@ -343,7 +359,8 @@ async fn pass_on_events_until_heartbeat(
             } => {
                 // Never more than was sent, or the rest of a replay would be lost.
                 events.confirm(confirmed.min(*last_seq));
-                return send(socket, None, &GatewayOp::HeartbeatAck {}).await;
+                let ack = GatewayOp::HeartbeatAck {};
+                return send_unless_too_slow(socket, None, &ack, events).await;
             }
             // Nobody is told about these yet. They do not count as a heartbeat.
             ClientOp::Typing { .. } | ClientOp::PresenceUpdate { .. } => {}
@@ -372,6 +389,22 @@ async fn receive(socket: &mut WebSocket) -> Result<ClientOp, End> {
             Some(Ok(Message::Binary(_)) | Err(_)) => return Err(End::Close(CloseCode::BadFrame)),
             None => return Err(End::ClientLeft),
         }
+    }
+}
+
+/// Sends a frame, unless too many new events are waiting before the client has taken it in. Missed
+/// events that are being replayed do not count.
+async fn send_unless_too_slow(
+    socket: &mut WebSocket,
+    seq: Option<u64>,
+    op: &GatewayOp,
+    events: &Events,
+) -> Result<(), End> {
+    tokio::select! {
+        // A client that takes the frame at once is not slow, however many events are waiting.
+        biased;
+        sent = send(socket, seq, op) => sent,
+        () = events.wait_until_too_many() => Err(End::Close(CloseCode::TooSlow)),
     }
 }
 

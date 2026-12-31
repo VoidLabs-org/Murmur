@@ -15,7 +15,11 @@ use redis::{
     aio::{PubSubSink, PubSubStream},
 };
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{
+        Notify,
+        mpsc::{self, error::TryRecvError},
+        oneshot,
+    },
     time::{MissedTickBehavior, interval},
 };
 use uuid::Uuid;
@@ -62,15 +66,21 @@ impl Subscriber {
     /// Returns a listener that follows nothing yet.
     pub fn listen(&self) -> Listener {
         let id = Uuid::now_v7();
-        // Has no limit yet. A client that stops reading also stops its heartbeats from being
-        // answered, which closes its connection. The gateway then empties this queue by itself.
+        // Has no limit of its own, so that no event is lost and nobody else has to wait. Whoever
+        // cannot empty it in time watches it with `Listener::reached`.
         let (sender, events) = mpsc::unbounded_channel();
+        let arrived = Arc::new(Notify::new());
         // The task outlives this subscriber, so sending a command cannot fail.
-        let _ = self.commands.send(Command::Listen { id, events: sender });
+        let _ = self.commands.send(Command::Listen {
+            id,
+            events: sender,
+            arrived: arrived.clone(),
+        });
         Listener {
             id,
             topics: HashSet::new(),
             events,
+            arrived,
             commands: self.commands.clone(),
         }
     }
@@ -95,6 +105,8 @@ pub struct Listener {
     id: Uuid,
     topics: HashSet<Topic>,
     events: mpsc::UnboundedReceiver<Event>,
+    /// Told about every new event.
+    arrived: Arc<Notify>,
     commands: mpsc::UnboundedSender<Command>,
 }
 
@@ -130,6 +142,32 @@ impl Listener {
             }
         }
     }
+
+    /// Returns the next event if one is waiting.
+    pub fn try_next(&mut self) -> Result<Option<Event>, EventsLost> {
+        loop {
+            match self.events.try_recv() {
+                Ok(event) if self.topics.contains(&event.topic) => return Ok(Some(event)),
+                // Of a topic that is no longer followed.
+                Ok(_) => {}
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => return Err(EventsLost),
+            }
+        }
+    }
+
+    /// How many events are waiting.
+    pub fn waiting(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Waits until at least this many events are waiting.
+    pub async fn reached(&self, count: usize) {
+        while self.waiting() < count {
+            // An event that arrives before this line ends the wait at once.
+            self.arrived.notified().await;
+        }
+    }
 }
 
 impl Drop for Listener {
@@ -150,6 +188,7 @@ enum Command {
     Listen {
         id: Uuid,
         events: mpsc::UnboundedSender<Event>,
+        arrived: Arc<Notify>,
     },
     Follow {
         id: Uuid,
@@ -186,6 +225,7 @@ struct Connection {
 /// What the task knows about one [`Listener`].
 struct ListenerEntry {
     events: mpsc::UnboundedSender<Event>,
+    arrived: Arc<Notify>,
     topics: HashSet<Topic>,
 }
 
@@ -218,9 +258,17 @@ impl SubscriberTask {
         let mut waiting = Vec::new();
         for command in commands {
             match command {
-                Command::Listen { id, events } => {
-                    let topics = HashSet::new();
-                    self.listeners.insert(id, ListenerEntry { events, topics });
+                Command::Listen {
+                    id,
+                    events,
+                    arrived,
+                } => {
+                    let entry = ListenerEntry {
+                        events,
+                        arrived,
+                        topics: HashSet::new(),
+                    };
+                    self.listeners.insert(id, entry);
                 }
                 Command::Follow { id, topics, done } => {
                     // Whoever asked may have given up, or lost its events while this was waiting.
@@ -354,6 +402,7 @@ impl SubscriberTask {
         for listener in followers.iter().filter_map(|id| self.listeners.get(id)) {
             // It fails only for a listener that is already gone.
             let _ = listener.events.send(event.clone());
+            listener.arrived.notify_one();
         }
     }
 

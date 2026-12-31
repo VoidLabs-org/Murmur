@@ -22,7 +22,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{AppState, Settings};
 
 /// `READY` is the first event of a gateway session.
 pub const READY_SEQ: u64 = 1;
@@ -196,18 +196,21 @@ pub struct Events {
     recent: VecDeque<Option<Event>>,
     /// How many recent events to keep.
     limit: usize,
+    /// How many new events may wait while the client does not take in a frame.
+    max_waiting: usize,
 }
 
 impl Events {
     /// Starts after `READY`, which is never replayed.
-    pub fn new(user_id: Uuid, listener: Listener, limit: usize) -> Self {
+    pub fn new(user_id: Uuid, listener: Listener, settings: &Settings) -> Self {
         Self {
             user_id,
             listener,
             pending: None,
             last_seq: READY_SEQ,
             recent: VecDeque::new(),
-            limit,
+            limit: settings.resume_events,
+            max_waiting: settings.max_waiting_events,
         }
     }
 
@@ -254,6 +257,23 @@ impl Events {
         self.last_seq - self.recent.len() as u64
     }
 
+    /// Waits until too many new events are waiting to be recorded.
+    pub async fn wait_until_too_many(&self) {
+        self.listener.reached(self.max_waiting).await;
+    }
+
+    /// Records the events that are waiting now, without waiting for others.
+    pub async fn record_waiting(&mut self, db: &PgPool) -> anyhow::Result<()> {
+        // One more, because `pending` can hold one too.
+        for _ in 0..=self.listener.waiting() {
+            if self.pending.is_none() {
+                self.pending = self.listener.try_next()?;
+            }
+            self.record(db).await?;
+        }
+        Ok(())
+    }
+
     /// Waits for an event and records it.
     pub async fn record_next(&mut self, db: &PgPool) -> anyhow::Result<()> {
         self.wait().await?;
@@ -268,7 +288,7 @@ impl Events {
         Ok(())
     }
 
-    /// Records the event that [`Self::wait`] waited for.
+    /// Records the event that was taken from the listener, if any.
     pub async fn record(&mut self, db: &PgPool) -> anyhow::Result<()> {
         let Some(mut event) = self.pending.clone() else {
             return Ok(());
