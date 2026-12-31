@@ -15,11 +15,7 @@ use redis::{
     aio::{PubSubSink, PubSubStream},
 };
 use tokio::{
-    sync::{
-        Notify,
-        mpsc::{self, error::TryRecvError},
-        oneshot,
-    },
+    sync::{Notify, mpsc, oneshot},
     time::{MissedTickBehavior, interval},
 };
 use uuid::Uuid;
@@ -139,19 +135,6 @@ impl Listener {
             // Events of a topic that is no longer followed can still be waiting.
             if self.topics.contains(&event.topic) {
                 return Ok(event);
-            }
-        }
-    }
-
-    /// Returns the next event if one is waiting.
-    pub fn try_next(&mut self) -> Result<Option<Event>, EventsLost> {
-        loop {
-            match self.events.try_recv() {
-                Ok(event) if self.topics.contains(&event.topic) => return Ok(Some(event)),
-                // Of a topic that is no longer followed.
-                Ok(_) => {}
-                Err(TryRecvError::Empty) => return Ok(None),
-                Err(TryRecvError::Disconnected) => return Err(EventsLost),
             }
         }
     }

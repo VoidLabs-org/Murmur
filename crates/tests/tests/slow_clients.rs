@@ -2,8 +2,11 @@
 
 use std::time::Duration;
 
+use murmur_common::events::{Publisher, Topic};
 use murmur_protocol::{AuthResponse, ClientOp, CloseCode, GatewayFrame, GatewayOp, Message};
-use murmur_tests::{GatewayClient, Murmur, Setup, ada, grace, register_ok, send_ok, shared_server};
+use murmur_tests::{
+    GatewayClient, Murmur, Setup, ada, create_server_ok, grace, register_ok, send_ok, shared_server,
+};
 use sqlx::PgPool;
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -127,26 +130,38 @@ async fn a_slow_replay_larger_than_the_limit_does_not_trigger_it(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn new_events_during_a_stuck_replay_count(db: PgPool) {
-    let murmur = setup(db, 5).start().await;
+async fn new_events_during_a_stuck_replay_count_but_do_not_prevent_a_resume(db: PgPool) {
+    let mut setup = setup(db, 15);
+    // As many as the first drop misses. The new ones come on top.
+    setup.gateway.resume_events = 40;
+    let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
     let grace = register_ok(&murmur, &grace()).await;
     let channel_id = shared_server(&murmur, &ada, &grace).await.channels[0].id;
     let (client, id) = start(&murmur, &grace).await;
     drop(client);
     let text = long_text();
-    for _ in 0..40 {
-        send_ok(&murmur, &ada, channel_id, &text).await;
+    let mut expected = Vec::new();
+    for seq in 2..42 {
+        let message = send_ok(&murmur, &ada, channel_id, &text).await;
+        expected.push(message_create(seq, &message));
     }
 
     let mut client = resume(&murmur, &grace, id, 1).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    for _ in 0..5 {
-        send_ok(&murmur, &ada, channel_id, "Live").await;
+    for seq in 42..57 {
+        let message = send_ok(&murmur, &ada, channel_id, "Live").await;
+        expected.push(message_create(seq, &message));
     }
 
-    let received = client.receive_until_closed(CloseCode::TooSlow).await;
+    let mut received = client.receive_until_closed(CloseCode::TooSlow).await;
     assert!(received.len() < 40, "the replay was never stuck");
+    let last_seq = received.last().map_or(1, |frame| frame.seq.unwrap());
+    let mut client = resume(&murmur, &grace, id, last_seq).await;
+    while received.len() < expected.len() {
+        received.push(client.receive().await);
+    }
+    assert!(received == expected, "every message once and in order");
 }
 
 #[sqlx::test(migrations = false)]
@@ -177,22 +192,55 @@ async fn events_that_waited_for_the_old_connection_do_not_count_after_a_resume(d
     }
 }
 
-#[sqlx::test(migrations = false)]
-async fn events_that_waited_for_ready_do_not_count(db: PgPool) {
-    let murmur = setup(db.clone(), 5).start().await;
-    let ada = register_ok(&murmur, &ada()).await;
-    let grace = register_ok(&murmur, &grace()).await;
-    let server = shared_server(&murmur, &ada, &grace).await;
-    // Makes `READY` larger than what the sockets hold.
+/// Makes `READY` larger than what the sockets hold.
+async fn fill_with_channels(db: &PgPool, server_id: Uuid) {
     sqlx::query(
         "INSERT INTO channels (id, server_id, type, name, topic)
          SELECT gen_random_uuid(), $1, 'text', 'big-' || n, repeat('x', 1000)
          FROM generate_series(1, 99) n",
     )
-    .bind(server.server.id)
-    .execute(&db)
+    .bind(server_id)
+    .execute(db)
     .await
-    .unwrap();
+    .expect("the channels can be added");
+}
+
+/// A client that is still receiving `READY` could not resume.
+// Windows takes in the whole frame at once, however small the buffer is.
+#[cfg(not(windows))]
+#[sqlx::test(migrations = false)]
+async fn events_that_arrive_while_ready_is_sent_do_not_count(db: PgPool) {
+    let murmur = setup(db.clone(), 5).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let grace = register_ok(&murmur, &grace()).await;
+    let server = shared_server(&murmur, &ada, &grace).await;
+    fill_with_channels(&db, server.server.id).await;
+    let mut client = connect(&murmur).await;
+
+    client.identify(&grace).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut expected = Vec::new();
+    for seq in 2..10 {
+        let message = send_ok(&murmur, &ada, server.channels[0].id, "Meanwhile").await;
+        expected.push(message_create(seq, &message));
+    }
+
+    client.expect_ready().await;
+    for message in &expected {
+        assert_eq!(client.receive().await, *message);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn events_that_waited_for_ready_do_not_count(db: PgPool) {
+    let mut setup = setup(db.clone(), 5);
+    // Nothing was missed, so this limit does not matter either.
+    setup.gateway.resume_events = 3;
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let grace = register_ok(&murmur, &grace()).await;
+    let server = shared_server(&murmur, &ada, &grace).await;
+    fill_with_channels(&db, server.server.id).await;
     let mut client = connect(&murmur).await;
     // Holds up `READY` after the gateway follows the channel.
     let mut transaction = db.begin().await.unwrap();
@@ -209,9 +257,49 @@ async fn events_that_waited_for_ready_do_not_count(db: PgPool) {
         expected.push(message_create(seq, &message));
     }
     transaction.rollback().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
 
     client.expect_ready().await;
     for message in &expected {
         assert_eq!(client.receive().await, *message);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn events_that_waited_for_the_database_do_not_count(db: PgPool) {
+    let setup = setup(db.clone(), 5);
+    let publisher = Publisher::new(&setup.gateway.redis).unwrap();
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let channel = server.channels[0].clone();
+    let topic = Topic::Channel(channel.id);
+    let message = send_ok(&murmur, &ada, channel.id, &long_text()).await;
+    let (mut client, _) = start(&murmur, &ada).await;
+    let mut transaction = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE channels IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+
+    // Published here, because the API needs the database too. The gateway checks access to the
+    // channel, so the messages have to wait.
+    let created = GatewayOp::ChannelCreate {
+        server_id: server.server.id,
+        channel,
+    };
+    publisher.publish(topic, &created).await;
+    for _ in 0..20 {
+        let event = GatewayOp::MessageCreate(message.clone());
+        publisher.publish(topic, &event).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    transaction.rollback().await.unwrap();
+    // The gateway sends them all at once, which is more than the sockets hold.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(client.receive().await.op, created);
+    for seq in 3..23 {
+        assert!(client.receive().await == message_create(seq, &message));
     }
 }

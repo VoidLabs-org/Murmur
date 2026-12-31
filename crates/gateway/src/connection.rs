@@ -145,8 +145,9 @@ async fn start(socket: &mut WebSocket, state: &AppState) -> Result<(GatewaySessi
                     Err(End::Failed(anyhow!("preparing READY took too long")))
                 })?;
                 // Until the client has `READY`, it cannot resume, so nothing is kept if this fails.
+                // For the same reason only the deadline applies, not the limit of waiting events.
                 let deadline = Instant::now() + settings.heartbeat_timeout;
-                let sent = send_unless_too_slow(socket, Some(READY_SEQ), &ready, &session.events);
+                let sent = send(socket, Some(READY_SEQ), &ready);
                 before(deadline, CloseCode::HeartbeatTimeout, sent).await?;
                 return Ok((session, READY_SEQ));
             }
@@ -212,17 +213,7 @@ async fn prepare_ready(
         let topics_now = readable_topics(&state.db, user.id).await?;
         if topics_now == topics {
             let id = Uuid::now_v7();
-            let mut events = Events::new(user.id, listener, &state.settings);
-            // The client is not to blame for what arrived meanwhile, so replay it after `READY`.
-            events
-                .record_waiting(&state.db)
-                .await
-                .map_err(End::Failed)?;
-            if !events.can_resume_after(READY_SEQ) {
-                return Err(End::Failed(anyhow!(
-                    "too many events arrived while preparing READY"
-                )));
-            }
+            let events = Events::new(user.id, listener, &state.settings);
             let session = state
                 .gateway_sessions
                 .register(id, access.session_id, events);
@@ -261,17 +252,11 @@ async fn resume(
     let Some(mut gateway_session) = sessions.take(id).await else {
         return Ok(None);
     };
-    let events = &mut gateway_session.events;
-    // What arrived before now was missed, so it belongs to the replay. Otherwise it could make the
-    // new connection count as too slow at once.
-    events
-        .record_waiting(&state.db)
-        .await
-        .map_err(End::Failed)?;
-    if !events.can_resume_after(last_seq) {
+    if !gateway_session.events.can_resume_after(last_seq) {
         // Its client can only start again, so forget it.
         return Ok(None);
     }
+    let events = &mut gateway_session.events;
     events.confirm(last_seq);
     events.check_access(&state.db).await.map_err(End::Failed)?;
     Ok(Some(gateway_session))
@@ -293,6 +278,7 @@ async fn serve(
     mut session: GatewaySession,
     last_seq: u64,
 ) -> End {
+    session.events.excuse_waiting();
     let end = tokio::select! {
         Err(end) = pass_on_events(socket, &state, &mut session.events, last_seq) => end,
         // Even while this connection is stuck, because the client may have left it long ago.
@@ -305,6 +291,10 @@ async fn serve(
             return End::Resumed;
         }
     };
+    if matches!(end, End::Close(CloseCode::TooSlow)) {
+        let events = &mut session.events;
+        events.make_room_for_waiting(state.settings.resume_events);
+    }
     // After a failure on our side events may be missing, so the client has to start again.
     if !matches!(end, End::Failed(_)) {
         // In a task of its own, so that closing the connection does not delay a resume.
