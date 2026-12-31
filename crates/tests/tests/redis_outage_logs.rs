@@ -71,12 +71,13 @@ async fn problems_of_an_outage(
 }
 
 #[sqlx::test(migrations = false)]
-async fn each_service_logs_an_outage_once(db: PgPool) {
+async fn each_part_logs_an_outage_once(db: PgPool) {
     logs::capture("info");
     let proxy = Proxy::start(false).await;
     let mut setup = Setup::new(db);
     setup.api.redis.url = format!("redis://{}", proxy.addr).into();
     setup.gateway.redis.url = setup.api.redis.url.clone();
+    setup.api.message_limit_per_user.requests = 100;
     setup.gateway.redis_check_interval = Duration::from_millis(100);
     let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
@@ -87,10 +88,14 @@ async fn each_service_logs_an_outage_once(db: PgPool) {
     for set_outage in [Proxy::set_down, Proxy::set_paused] {
         let problems = problems_of_an_outage(&murmur, &proxy, &ada, channel_id, set_outage).await;
 
-        for service in ["cannot publish", "lost the connection to Redis"] {
-            let lines = problems.iter().filter(|line| line.contains(service));
-            assert_eq!(lines.count(), 1, "{service}: {problems:#?}");
+        for problem in [
+            "cannot count requests",
+            "cannot publish",
+            "lost the connection to Redis",
+        ] {
+            let lines = problems.iter().filter(|line| line.contains(problem));
+            assert_eq!(lines.count(), 1, "{problem}: {problems:#?}");
         }
-        assert_eq!(problems.len(), 2, "{problems:#?}");
+        assert_eq!(problems.len(), 3, "{problems:#?}");
     }
 }

@@ -42,6 +42,13 @@ pub async fn send(
     }
     let JsonBody(request) = JsonBody::<SendMessageRequest>::from_request(request, &state).await?;
     let message = NewMessage::parse(request).map_err(ApiError::validation_failed)?;
+    // Sending a saved message again is not limited, because its author may not know that it arrived.
+    let sent = messages::find_sent(&state.db, channel_id, access.user_id, message.nonce()).await?;
+    if let Some(sent) = sent {
+        return Ok((StatusCode::OK, Json(sent)));
+    }
+    // Counted after validation, so that a text that is empty or too long does not use up the limit.
+    state.rate_limits.check_message(access.user_id).await?;
     let saved = save_and_publish(
         state.db.clone(),
         state.events.clone(),

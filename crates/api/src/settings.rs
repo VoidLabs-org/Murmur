@@ -16,6 +16,8 @@ pub struct Settings {
     pub login_limit_per_ip: RateLimit,
     pub register_limit_per_ip: RateLimit,
     pub refresh_limit_per_ip: RateLimit,
+    /// Counts the messages a user sends in all channels together.
+    pub message_limit_per_user: RateLimit,
     /// How many servers a user can be a member of, owned and joined together.
     pub max_servers_per_user: u32,
     /// How many members a server can have, its owner included.
@@ -36,6 +38,7 @@ impl Settings {
             login_limit_per_ip: RateLimit::new(50, Duration::from_mins(15)),
             register_limit_per_ip: RateLimit::new(5, Duration::from_hours(1)),
             refresh_limit_per_ip: RateLimit::new(30, Duration::from_mins(1)),
+            message_limit_per_user: RateLimit::new(10, Duration::from_secs(10)),
             max_servers_per_user: 100,
             max_members_per_server: 1000,
             max_channels_per_server: 100,

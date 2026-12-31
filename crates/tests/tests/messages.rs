@@ -19,7 +19,9 @@ async fn send(murmur: &Murmur, auth: &AuthResponse, channel_id: Uuid, content: &
 
 /// Starts the services with a server owned by Ada, and returns its first channel.
 async fn ada_with_a_channel(db: PgPool) -> (Murmur, AuthResponse, Uuid) {
-    let murmur = Setup::new(db).start().await;
+    let mut setup = Setup::new(db);
+    setup.api.message_limit_per_user.requests = 100;
+    let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
     let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
     let channel_id = server.channels[0].id;

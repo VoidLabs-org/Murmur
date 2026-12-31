@@ -1,14 +1,18 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use murmur_api::RateLimit;
-use murmur_protocol::{ErrorCode, LoginRequest, RegisterRequest};
-use murmur_tests::{
-    Murmur, Setup, ada, assert_error, assert_refresh_refused, grace, login, login_ok, refresh,
-    refresh_ok, register, register_ok,
+use murmur_protocol::{
+    AuthResponse, ErrorCode, GatewayOp, LoginRequest, Message, RegisterRequest, SendMessageRequest,
 };
-use reqwest::{Response, StatusCode};
+use murmur_tests::{
+    GatewayClient, Murmur, Setup, ada, assert_error, assert_refresh_refused, create_server_ok,
+    grace, history, login, login_ok, refresh, refresh_ok, register, register_ok, send_message,
+    send_ok, shared_server,
+};
+use reqwest::{Response, StatusCode, header};
 use sqlx::PgPool;
 use tokio::time::sleep;
+use uuid::Uuid;
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -31,6 +35,7 @@ fn user(number: u32) -> RegisterRequest {
 }
 
 async fn assert_rate_limited(response: Response) {
+    assert!(response.headers().contains_key(header::RETRY_AFTER));
     assert_error(
         response,
         StatusCode::TOO_MANY_REQUESTS,
@@ -179,4 +184,126 @@ async fn forwarded_headers_do_not_change_the_ip(db: PgPool) {
             .unwrap();
         assert_rate_limited(response).await;
     }
+}
+
+/// Sends a message as the desktop app does, from another origin than the API's.
+async fn send_from_app(murmur: &Murmur, auth: &AuthResponse, channel_id: Uuid) -> Response {
+    murmur
+        .http
+        .post(format!(
+            "http://{}/v1/channels/{channel_id}/messages",
+            murmur.api
+        ))
+        .header(header::ORIGIN, "http://tauri.localhost")
+        .bearer_auth(auth.access_token.expose())
+        .json(&SendMessageRequest {
+            content: "One more".into(),
+            nonce: Uuid::new_v4(),
+            reply_to_id: None,
+        })
+        .send()
+        .await
+        .expect("the API should answer")
+}
+
+/// Returns how many seconds a rate-limited reply says to wait, if the webview can read it.
+fn readable_wait(response: &Response) -> u64 {
+    let headers = response.headers();
+    let exposed = headers[header::ACCESS_CONTROL_EXPOSE_HEADERS]
+        .to_str()
+        .expect("header names");
+    assert!(
+        exposed
+            .split(',')
+            .any(|name| name.trim().eq_ignore_ascii_case("retry-after")),
+        "{exposed}"
+    );
+    let wait = headers[header::RETRY_AFTER].to_str().expect("a number");
+    wait.parse().expect("whole seconds")
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_user_sends_10_messages_in_10_seconds_across_all_channels(db: PgPool) {
+    let murmur = Setup::new(db).start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let grace = register_ok(&murmur, &grace()).await;
+    let shared = shared_server(&murmur, &ada, &grace).await.channels[0].id;
+    let other = create_server_ok(&murmur, &ada.access_token, "Elsewhere").await;
+    let other = other.channels[0].id;
+    let mut client = GatewayClient::identified(&murmur.gateway, &grace).await;
+
+    let mut expected = Vec::new();
+    for n in 0..5 {
+        expected.push(send_ok(&murmur, &ada, shared, &format!("Message {n}")).await);
+        send_ok(&murmur, &ada, other, "Elsewhere").await;
+    }
+    // A second login is still the same user.
+    let again = login_ok(&murmur, "ada@example.com", PASSWORD).await;
+    for (auth, channel_id) in [(&ada, shared), (&ada, other), (&again, shared)] {
+        let response = send_from_app(&murmur, auth, channel_id).await;
+        let wait = readable_wait(&response);
+        assert!((1..=10).contains(&wait), "{wait}");
+        assert_rate_limited(response).await;
+    }
+    // Another user's limit is separate.
+    expected.push(send_ok(&murmur, &grace, shared, "My turn").await);
+
+    // Nobody sees the refused messages, live or later.
+    for message in &expected {
+        let frame = client.receive().await;
+        assert_eq!(frame.op, GatewayOp::MessageCreate(message.clone()));
+    }
+    expected.reverse();
+    assert_eq!(history(&murmur, &ada, shared, "").await, expected);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_message_is_accepted_after_the_wait(db: PgPool) {
+    let mut setup = Setup::new(db);
+    setup.api.message_limit_per_user = RateLimit::new(1, Duration::from_secs(2));
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let channel_id = server.channels[0].id;
+
+    send_ok(&murmur, &ada, channel_id, "First").await;
+    let response = send_from_app(&murmur, &ada, channel_id).await;
+    let wait = readable_wait(&response);
+    assert!((1..=2).contains(&wait), "{wait}");
+    assert_rate_limited(response).await;
+
+    // A second longer, because the clock of a Redis in a virtual machine can step back.
+    sleep(Duration::from_secs(wait + 1)).await;
+    send_ok(&murmur, &ada, channel_id, "Second").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn sending_a_saved_message_again_is_never_limited(db: PgPool) {
+    let mut setup = Setup::new(db);
+    setup.api.message_limit_per_user.requests = 2;
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let channel_id = server.channels[0].id;
+    let request = SendMessageRequest {
+        content: "Did this arrive?".into(),
+        nonce: Uuid::new_v4(),
+        reply_to_id: None,
+    };
+    let response = send_message(&murmur, &ada, channel_id, &request).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let saved: Message = response.json().await.expect("a message");
+
+    let assert_returned_again = async || {
+        let response = send_message(&murmur, &ada, channel_id, &request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Message>().await.expect("a message"), saved);
+    };
+    for _ in 0..3 {
+        assert_returned_again().await;
+    }
+    // Those did not use up the limit, and reaching it does not refuse them.
+    send_ok(&murmur, &ada, channel_id, "Second").await;
+    assert_rate_limited(send_from_app(&murmur, &ada, channel_id).await).await;
+    assert_returned_again().await;
 }

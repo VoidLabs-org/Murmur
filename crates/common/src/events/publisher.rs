@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use murmur_protocol::GatewayOp;
-use redis::RedisError;
 
 use super::Topic;
-use crate::{config::RedisSettings, redis_connection::RedisConnection};
+use crate::{
+    config::RedisSettings,
+    redis_connection::{RedisConnection, loggable_reason},
+};
 
 /// Sends events to every gateway.
 pub struct Publisher {
@@ -37,12 +39,7 @@ impl Publisher {
             return;
         };
         if self.failures.fetch_add(1, Ordering::Relaxed) == 0 {
-            // Redis can quote the command it refuses, and this one holds the event, so only the
-            // code of its answer is logged.
-            let code = error
-                .downcast_ref::<RedisError>()
-                .and_then(RedisError::code);
-            let reason = code.map_or_else(|| format!("{error:#}"), str::to_owned);
+            let reason = loggable_reason(&error);
             tracing::error!(%reason, ?topic, "cannot publish an event");
         }
     }

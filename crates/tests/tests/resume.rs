@@ -66,7 +66,9 @@ async fn resume(murmur: &Murmur, auth: &AuthResponse, id: Uuid, last_seq: u64) -
 #[sqlx::test(migrations = false)]
 async fn a_cut_client_gets_every_message_once_and_in_order(db: PgPool) {
     const MESSAGES: usize = 60;
-    let murmur = Setup::new(db).start().await;
+    let mut setup = Setup::new(db);
+    setup.api.message_limit_per_user.requests = 10_000;
+    let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
     let grace = register_ok(&murmur, &grace()).await;
     let channel_id = shared_server(&murmur, &ada, &grace).await.channels[0].id;
@@ -426,6 +428,7 @@ async fn only_the_latest_dropped_gateway_sessions_of_a_user_are_kept(db: PgPool)
 async fn a_slow_replay_does_not_hold_up_heartbeats(db: PgPool) {
     const MESSAGES: u64 = 250;
     let mut setup = Setup::new(db);
+    setup.api.message_limit_per_user.requests = 10_000;
     setup.gateway.heartbeat_timeout = Duration::from_secs(1);
     let murmur = setup.start().await;
     let ada = register_ok(&murmur, &ada()).await;
