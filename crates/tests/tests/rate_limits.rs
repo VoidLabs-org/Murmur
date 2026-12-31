@@ -2,12 +2,12 @@ use std::{net::Ipv4Addr, time::Duration};
 
 use murmur_api::RateLimit;
 use murmur_protocol::{
-    AuthResponse, ErrorCode, GatewayOp, LoginRequest, RegisterRequest, SendMessageRequest,
+    AuthResponse, ErrorCode, GatewayOp, LoginRequest, Message, RegisterRequest, SendMessageRequest,
 };
 use murmur_tests::{
     GatewayClient, Murmur, Setup, ada, assert_error, assert_refresh_refused, create_server_ok,
-    grace, history, login, login_ok, refresh, refresh_ok, register, register_ok, send_ok,
-    shared_server,
+    grace, history, login, login_ok, refresh, refresh_ok, register, register_ok, send_message,
+    send_ok, shared_server,
 };
 use reqwest::{Response, StatusCode, header};
 use sqlx::PgPool;
@@ -275,4 +275,35 @@ async fn a_message_is_accepted_after_the_wait(db: PgPool) {
     // A second longer, because the clock of a Redis in a virtual machine can step back.
     sleep(Duration::from_secs(wait + 1)).await;
     send_ok(&murmur, &ada, channel_id, "Second").await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn sending_a_saved_message_again_is_never_limited(db: PgPool) {
+    let mut setup = Setup::new(db);
+    setup.api.message_limit_per_user.requests = 2;
+    let murmur = setup.start().await;
+    let ada = register_ok(&murmur, &ada()).await;
+    let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
+    let channel_id = server.channels[0].id;
+    let request = SendMessageRequest {
+        content: "Did this arrive?".into(),
+        nonce: Uuid::new_v4(),
+        reply_to_id: None,
+    };
+    let response = send_message(&murmur, &ada, channel_id, &request).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let saved: Message = response.json().await.expect("a message");
+
+    let assert_returned_again = async || {
+        let response = send_message(&murmur, &ada, channel_id, &request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.json::<Message>().await.expect("a message"), saved);
+    };
+    for _ in 0..3 {
+        assert_returned_again().await;
+    }
+    // Those did not use up the limit, and reaching it does not refuse them.
+    send_ok(&murmur, &ada, channel_id, "Second").await;
+    assert_rate_limited(send_from_app(&murmur, &ada, channel_id).await).await;
+    assert_returned_again().await;
 }

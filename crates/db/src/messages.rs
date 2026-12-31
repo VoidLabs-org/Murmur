@@ -4,7 +4,7 @@ use murmur_protocol::{
     EditMessageRequest, Message, MessageText, OriginalMessage, ReplyPreview, SendMessageRequest,
     User,
 };
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::page::Page;
@@ -31,6 +31,10 @@ impl NewMessage {
             nonce: request.nonce,
             reply_to_id: request.reply_to_id,
         })
+    }
+
+    pub fn nonce(&self) -> Uuid {
+        self.nonce
     }
 }
 
@@ -114,6 +118,27 @@ impl From<sqlx::Error> for SendError {
     }
 }
 
+/// Returns the message its author already sent with this nonce to this channel, or `None` if there
+/// is none or it was deleted.
+///
+/// Check first that the author can send messages in the channel.
+pub async fn find_sent(
+    db: impl PgExecutor<'_>,
+    channel_id: Uuid,
+    author_id: Uuid,
+    nonce: Uuid,
+) -> sqlx::Result<Option<Message>> {
+    let sent = select_messages!(
+        "messages.channel_id = $1 AND messages.author_id = $2 AND messages.nonce = $3",
+        channel_id,
+        author_id,
+        nonce,
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(sent.map(Message::from))
+}
+
 /// Saves a message, unless its author already sent one with the same nonce to this channel. Either
 /// way it returns the saved message.
 ///
@@ -157,14 +182,7 @@ pub async fn send(
     .await?;
     // A separate statement, so that it sees a message that an earlier request saved. It runs before
     // the commit, so that a new message is never saved without the caller learning about it.
-    let saved = select_messages!(
-        "messages.channel_id = $1 AND messages.author_id = $2 AND messages.nonce = $3",
-        channel_id,
-        author_id,
-        message.nonce,
-    )
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let saved = find_sent(&mut *transaction, channel_id, author_id, message.nonce).await?;
     let Some(saved) = saved else {
         // Sending a message again must not blame its original, whatever happened to that since.
         let was_sent = sqlx::query_scalar!(
@@ -185,7 +203,7 @@ pub async fn send(
     };
     transaction.commit().await?;
     Ok(Sent {
-        message: saved.into(),
+        message: saved,
         is_new: inserted.rows_affected() == 1,
     })
 }

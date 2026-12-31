@@ -187,7 +187,8 @@ async fn a_message_is_announced_even_if_its_sender_hangs_up(db: PgPool) {
     let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
     let mut client = GatewayClient::identified(&murmur.gateway, &ada).await;
     let mut transaction = db.begin().await.unwrap();
-    sqlx::query("LOCK TABLE messages IN ACCESS EXCLUSIVE MODE")
+    // Holds up the save, but not the checks before it.
+    sqlx::query("LOCK TABLE messages IN SHARE MODE")
         .execute(&mut *transaction)
         .await
         .unwrap();
@@ -259,7 +260,8 @@ async fn stopping_the_api_waits_for_a_message_whose_sender_hung_up(db: PgPool) {
     let ada = register_ok(&murmur, &ada()).await;
     let server = create_server_ok(&murmur, &ada.access_token, "Engines").await;
     let mut transaction = db.begin().await.unwrap();
-    sqlx::query("LOCK TABLE messages IN ACCESS EXCLUSIVE MODE")
+    // Holds up the save, but not the checks before it.
+    sqlx::query("LOCK TABLE messages IN SHARE MODE")
         .execute(&mut *transaction)
         .await
         .unwrap();
