@@ -35,7 +35,7 @@ sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-ring-native-roots", "uuid"] }
 tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # The version axum uses, so that only one is built.
-tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["connect"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["rt"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["cors", "trace"] }
